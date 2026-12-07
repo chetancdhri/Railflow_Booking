@@ -1,0 +1,79 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  id-token: write   # OIDC to AWS, no long-lived keys
+
+env:
+  AWS_REGION: ap-south-1
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "21", cache: maven }
+      # Unit tests + Testcontainers integration tests (PostgreSQL & Redis via Docker on the runner)
+      - run: mvn -B verify
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jars
+          path: "*/target/app.jar"
+          retention-days: 3
+
+  images:
+    if: github.ref == 'refs/heads/main'
+    needs: build-test
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [api-gateway, auth-service, train-service, booking-service, payment-service, notification-service, analytics-service]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: jars }
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          build-args: MODULE=${{ matrix.service }}
+          push: true
+          tags: ${{ steps.ecr.outputs.registry }}/railflow/${{ matrix.service }}:${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: images
+    runs-on: ubuntu-latest
+    environment: production   # manual approval gate
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - run: aws eks update-kubeconfig --name railflow-prod --region $AWS_REGION
+      - name: Pin images to this commit and roll out
+        working-directory: infra/k8s/overlays/aws
+        run: |
+          REGISTRY=$(aws sts get-caller-identity --query Account --output text).dkr.ecr.$AWS_REGION.amazonaws.com
+          for s in api-gateway auth-service train-service booking-service payment-service notification-service analytics-service; do
+            kustomize edit set image railflow/$s=$REGISTRY/railflow/$s:${{ github.sha }}
+          done
+          kubectl apply -k .
+          for s in api-gateway auth-service train-service booking-service payment-service notification-service analytics-service; do
+            kubectl -n railflow rollout status deploy/$s --timeout=300s
+          done

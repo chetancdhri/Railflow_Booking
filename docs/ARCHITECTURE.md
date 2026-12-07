@@ -1,0 +1,144 @@
+# RailFlow — Architecture & Design Decisions
+
+## 1. Requirements
+
+**Functional:** passengers register and log in, search trains between two stations on a date, see live seat availability, hold seats, pay, receive confirmation, cancel with a policy-based refund, and are notified of delays and cancellations. Admins manage trains and runs, publish real-time status, manage bookings and view analytics.
+
+**Non-functional (targets):**
+
+| Property | Target | Mechanism |
+|---|---|---|
+| Correctness | A seat-leg is never sold twice | Redis atomic holds + PostgreSQL `EXCLUDE` constraint |
+| Read latency | Search p99 < 100 ms | Redis cache, read-heavy schedule data separated from volatile inventory |
+| Write latency | Hold p95 < 300 ms under rush | One Lua round-trip, short DB transaction, no DB locks while holding seats |
+| Availability | Degrade, don't fail | Circuit breakers, fail-fast 503, async email, retries + DLT |
+| Consistency | Eventual across services, strong for inventory | Saga + outbox, local ACID per service |
+
+### Back-of-envelope for a national-scale rush
+
+- About 1.5 M bookings/day. The rush window (the "Tatkal" 10:00 opening) is about 25% of that in ~10 minutes, so ≈ **600 bookings/s** at peak, with 10–20× that in search/availability reads.
+- Hold requests touch Redis once (Lua) and PostgreSQL once (a single INSERT batch). One Redis primary sustains ~100k ops/s, and a ~10-key Lua script per hold leaves ample headroom. Sharding by run via the `{run:<id>}` hash tag scales linearly in Redis Cluster.
+- `seat_allocations` grows by about 3 M rows/day (2 passengers avg). It is partitioned by journey month in production (see §7) and old partitions are archived.
+
+## 2. Service boundaries (database-per-service)
+
+Each service owns its schema and talks to others only by **events** or a **narrow REST read**. The only synchronous dependency is `booking → train` (journey + fare), which is behind a circuit breaker and cached in Redis by train-service.
+
+Why split `train` (schedule) from `booking` (inventory)? Schedules are static, cacheable and read-heavy. Inventory is volatile and write-contended. Separating them lets search be served from cache at any scale, while availability is computed by the inventory owner from the source of truth. This is a CQRS-style split.
+
+## 3. Seat inventory model
+
+A train run has stops `0..n`. A journey `A→B` occupies **legs** `[idx(A), idx(B))`. Two bookings conflict only if they share a leg on the same seat. Seat ids look like `B1-23` (coach-number).
+
+### 3.1 Hold layer: Redis
+
+```
+rf:lock:{run:42}:B1-23:3   = <lockToken>   PX 600000      (one key per seat-leg)
+rf:locks:{run:42}          = ZSET member "B1-23:3", score = expiry ms (index for availability reads)
+```
+
+- `acquire_seat_locks.lua` checks every key and sets them all only if none is held by another token. That makes it **all-or-nothing**, atomic and a single round-trip. It is **re-entrant** for the same token, which is how payment confirmation re-asserts a hold.
+- `release_seat_locks.lua` does compare-and-delete, so a booking can never release locks someone else now owns.
+- The `{run:42}` hash tag keeps every key of a run in one Redis Cluster slot, so multi-key scripts stay legal after sharding.
+- **Automatic expiry is just the TTL.** No job is needed to free seats.
+
+### 3.2 Commit layer: PostgreSQL
+
+```sql
+CONSTRAINT ex_no_double_booking EXCLUDE USING gist (
+    train_run_id WITH =, seat WITH =, int4range(from_idx, to_idx) WITH &&
+) WHERE (active)
+```
+
+Rows are inserted only when payment succeeds. The constraint makes overlapping active allocations **physically impossible**, even if Redis failed over and lost a lock, a bug slipped through, or someone ran a manual SQL insert. Cancelling flips `active=false`, which frees the range.
+
+### 3.3 Why two layers?
+
+| Only DB row locks | Only Redis | Redis + DB constraint (chosen) |
+|---|---|---|
+| Hot rows serialise every request; lock waits explode during a rush; holds need a cleanup job | Fast, but async replication can lose a lock on failover → oversell | Redis absorbs contention cheaply and expires holds itself; the DB guarantees correctness; a lost lock degrades to a **refund**, never to an oversell |
+
+### 3.4 Allocation under contention
+
+The allocator is pure, I/O-free code (`SeatAllocator`). It honours explicit seats, prefers a **contiguous block in the best-fit coach** (the fewest free seats that still fit, to limit fragmentation), and otherwise spreads across coaches. In the first version every concurrent request picked the same "first free block", and the integration test showed only 42 of 64 seats sold because of retry exhaustion. **Randomising the block within the best-fit coach** removed the thundering herd: the same test now fills ≥ 60/64 with zero duplicates. Conflicting seats from a failed Lua attempt are excluded, and allocation retries up to 5 times.
+
+## 4. Consistency across services
+
+### 4.1 Transactional outbox
+
+A state change and its event are written in **one local transaction** (`outbox_events`). `OutboxPublisher` relays rows to Kafka with `FOR UPDATE SKIP LOCKED`, so all replicas can poll safely. It stops at the first send failure to keep per-key order, and purges rows after 7 days. The producer uses `acks=all` and idempotence. (Swap-in alternative: Debezium CDC on the outbox table.)
+
+### 4.2 Idempotent consumers
+
+Delivery is at-least-once. Every consumer inserts `(consumer, eventId)` into `processed_events` **in the same transaction** as its side effects (`ON CONFLICT DO NOTHING`). Redelivery becomes a no-op, and failures roll the marker back so the retry is real. On top of that, state machines refuse illegal transitions, for example a second `PAYMENT_SUCCEEDED` for a CONFIRMED booking.
+
+### 4.3 Kafka error handling
+
+`DefaultErrorHandler` uses exponential back-off (0.5 s × 2, ≤ 15 s), then `DeadLetterPublishingRecoverer` → `<topic>-dlt`. Deserialization and validation errors skip the retries. Topics are keyed by aggregate id (booking id, run id) with 6 partitions, so order is guaranteed per aggregate and consumers scale to one instance per partition.
+
+### 4.4 The saga
+
+| Trigger | booking-service | payment-service |
+|---|---|---|
+| Hold | `PENDING_PAYMENT`, emit `BOOKING_CREATED` | create intent `CREATED` |
+| User pays | — | provider order → HMAC verify → `SUCCEEDED`, emit `PAYMENT_SUCCEEDED` |
+| `PAYMENT_SUCCEEDED` | re-assert Redis hold → insert allocations → `CONFIRMED` | — |
+| …hold lost / constraint violation | `FAILED`, emit `BOOKING_FAILED` | **compensate: full refund** |
+| …booking already cancelled | emit `BOOKING_FAILED` | refund |
+| Hold TTL elapsed | sweeper → `EXPIRED`, emit `BOOKING_EXPIRED` | void intent `CANCELLED` |
+| Payment arrives after expiry | **late confirmation** if the hold can be re-acquired, else `FAILED` + refund | — |
+| User cancels | refund by policy (90/50/25/0% at ≥48h/≥12h/≥4h/<4h) | refund → `REFUND_COMPLETED` |
+| Train cancelled (`train.events`) | cancel every booking, 100% refund | refund |
+| Train delayed | fan-out `TRAIN_DELAYED` per passenger | — |
+
+```mermaid
+stateDiagram-v2
+    [*] --> PENDING_PAYMENT
+    PENDING_PAYMENT --> CONFIRMED: PAYMENT_SUCCEEDED
+    PENDING_PAYMENT --> EXPIRED: hold TTL + grace
+    PENDING_PAYMENT --> CANCELLED: user / train cancelled
+    PENDING_PAYMENT --> FAILED: paid, seats lost
+    EXPIRED --> CONFIRMED: late payment, hold re-acquired
+    EXPIRED --> FAILED: late payment, seats gone (refund)
+    CONFIRMED --> CANCELLED: cancel (policy refund) / train cancelled (full refund)
+```
+
+## 5. Real-time availability
+
+`availability = capacity − committed (PostgreSQL range query) − held (Redis ZSET, overlapping legs)`
+
+Browsers subscribe over SSE (`/api/availability/runs/{id}/stream`). A client can be connected to replica A while the change happens on replica B, so every change is published to Redis Pub/Sub `rf:availability:<runId>`. Each replica refreshes only its own subscribers and computes **once per distinct segment**, not once per client. A 25 s heartbeat keeps load balancers from closing idle streams (the ALB idle timeout is set to 1 h).
+
+## 6. Security
+
+- **JWT (HS256), 15-minute access tokens**, validated at the gateway and again in each service (zero trust inside the cluster). The gateway strips client-supplied `X-User-*` headers.
+- **Refresh tokens:** opaque and stored as SHA-256 hashes, rotated on every use, and grouped into families. Presenting an already-rotated token revokes the whole family (theft detection).
+- Login uses a constant-time dummy hash for unknown emails, which prevents user enumeration. BCrypt cost 10.
+- Payments: the browser is never trusted. Success requires an HMAC-SHA256 signature over `order_id|payment_id`, and webhooks are verified over the raw body. Comparisons are constant-time.
+- Ownership checks return **404, not 403**, so the existence of others' bookings isn't leaked.
+- Rate limiting uses Redis token buckets per user id (falling back to client IP), with tighter limits on booking and payment routes.
+- Kubernetes: non-root, read-only root filesystem, all capabilities dropped, restricted Pod Security, a NetworkPolicy so only the gateway is reachable from outside, and secrets from AWS Secrets Manager.
+
+## 7. Scaling & failure modes
+
+| Failure | Behaviour |
+|---|---|
+| train-service down | Circuit breaker opens, bookings fail fast with 503, cached search keeps working |
+| Redis primary fails over and loses recent locks | The DB constraint still prevents oversell; the affected late payer gets an automatic refund |
+| Redis down | Holds fail closed (503); confirmed bookings and reads from PostgreSQL unaffected |
+| Kafka down | Outbox rows accumulate and are relayed on recovery — no events lost |
+| Consumer crash mid-processing | Offset not committed → redelivered → idempotency guard |
+| Poison message | 3–5 retries → DLT, partition keeps flowing |
+| SMTP down | In-app notification stored, email marked FAILED; consumer not blocked |
+| Payment webhook before browser callback (or never) | Webhook is the source of truth; both paths idempotent |
+| Pod termination | Graceful shutdown + 10 s preStop drain, PDB, maxUnavailable 0 |
+
+**Scaling levers:** stateless services behind HPA (booking and gateway 3→20). Kafka partitions bound consumer parallelism. Redis Cluster shards by run hash tag. Read replicas serve availability and history reads. `seat_allocations` and `bookings` are range-partitioned by journey month (the exclusion constraint stays per partition because `train_run_id` maps to one date), and analytics runs on its own database.
+
+## 8. Known simplifications (and what production would add)
+
+- HS256 with a shared secret → RS256 + JWKS endpoint so services hold only the public key.
+- Single PostgreSQL instance with logical DBs (locally) → separate RDS instances or clusters per critical service.
+- Outbox polling → Debezium CDC for lower latency and less DB load.
+- Waitlist / RAC, quotas (ladies, senior citizen, tatkal), berth preferences and dynamic pricing are not modelled.
+- Distributed tracing (OpenTelemetry) is easy to add next to the existing request-id propagation and Micrometer metrics.

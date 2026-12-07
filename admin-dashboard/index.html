@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RailFlow Admin</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-0: #f6f7f9; --surface-1: #ffffff; --border: #e3e5e8;
+    --text-primary: #191919; --text-secondary: #666666; --grid: #ececec;
+    --series-1: #257de0; --held: #f47230; --booked: #b9bec5;
+    --good: #0a7d24; --critical: #c62828; --warn: #a15c00;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --surface-0: #111213; --surface-1: #191919; --border: #2c2e31;
+      --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #2a2a2a;
+      --series-1: #338ced; --held: #e76624; --booked: #4a4e54;
+      --good: #3fbf5b; --critical: #ff6b6b; --warn: #e0a040;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--surface-0); color: var(--text-primary); }
+  header { display: flex; align-items: center; gap: 16px; padding: 14px 24px; background: var(--surface-1); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 5; }
+  header h1 { font-size: 17px; margin: 0; }
+  header .spacer { flex: 1; }
+  main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 60px; display: grid; gap: 20px; }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; }
+  .card h2 { font-size: 15px; margin: 0 0 4px; }
+  .card .sub { color: var(--text-secondary); font-size: 12px; margin: 0 0 12px; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  @media (max-width: 900px) { .grid-2 { grid-template-columns: 1fr; } }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+  .kpi { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+  .kpi .label { color: var(--text-secondary); font-size: 12px; }
+  .kpi .value { font-size: 26px; font-weight: 650; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .kpi .note { color: var(--text-secondary); font-size: 12px; }
+  input, select, button { font: inherit; padding: 7px 10px; border-radius: 7px; border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary); }
+  button { cursor: pointer; background: var(--series-1); border-color: var(--series-1); color: #fff; font-weight: 550; }
+  button.ghost { background: transparent; color: var(--text-primary); border-color: var(--border); }
+  button.danger { background: transparent; color: var(--critical); border-color: var(--critical); padding: 3px 8px; font-size: 12px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  th { color: var(--text-secondary); font-weight: 550; font-size: 12px; }
+  td.num, th.num { text-align: right; }
+  .scroll { overflow-x: auto; }
+  .badge { display: inline-flex; gap: 4px; align-items: center; font-size: 12px; font-weight: 550; }
+  .badge.CONFIRMED, .badge.SCHEDULED { color: var(--good); }
+  .badge.CANCELLED, .badge.FAILED { color: var(--critical); }
+  .badge.PENDING_PAYMENT, .badge.DELAYED, .badge.EXPIRED { color: var(--warn); }
+  .chart { position: relative; }
+  .chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .chart text { fill: var(--text-secondary); font-size: 11px; }
+  .tip { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border); border-radius: 7px; padding: 6px 9px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.12); white-space: nowrap; display: none; z-index: 3; }
+  .tip b { font-variant-numeric: tabular-nums; }
+  details summary { cursor: pointer; color: var(--text-secondary); font-size: 12px; margin-top: 8px; }
+  #login { max-width: 380px; margin: 80px auto; }
+  #login .row { flex-direction: column; align-items: stretch; }
+  .msg { font-size: 13px; min-height: 18px; color: var(--text-secondary); }
+  .msg.err { color: var(--critical); }
+  .seatmap { display: grid; gap: 14px; }
+  .coach h3 { font-size: 12px; margin: 0 0 6px; color: var(--text-secondary); }
+  .seats { display: grid; grid-template-columns: repeat(16, 1fr); gap: 3px; }
+  .seat { aspect-ratio: 1; border-radius: 4px; font-size: 9px; display: grid; place-items: center; color: #fff; }
+  .seat.AVAILABLE { background: var(--series-1); }
+  .seat.HELD { background: var(--held); }
+  .seat.BOOKED { background: var(--booked); color: var(--text-primary); }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--text-secondary); margin-bottom: 10px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<section id="login" class="card">
+  <h2>RailFlow Admin</h2>
+  <p class="sub">Sign in with an ADMIN account (local default: admin@railflow.dev / Admin@12345)</p>
+  <form class="row" id="loginForm">
+    <input id="gw" value="http://localhost:8080" aria-label="Gateway URL">
+    <input id="email" type="email" value="admin@railflow.dev" aria-label="Email">
+    <input id="password" type="password" value="Admin@12345" aria-label="Password">
+    <button type="submit">Sign in</button>
+    <div class="msg" id="loginMsg"></div>
+  </form>
+</section>
+
+<div id="app" class="hidden">
+  <header>
+    <h1>🚆 RailFlow Admin</h1>
+    <span class="spacer"></span>
+    <label class="row">Range
+      <select id="days"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option></select>
+    </label>
+    <button class="ghost" id="refresh">Refresh</button>
+    <button class="ghost" id="logout">Sign out</button>
+  </header>
+
+  <main>
+    <div class="kpis" id="kpis"></div>
+
+    <div class="grid-2">
+      <section class="card">
+        <h2>Confirmed revenue per day (INR)</h2>
+        <p class="sub">Gross ticket value of bookings confirmed, by booking date</p>
+        <div class="chart" id="revenueChart"></div>
+        <details><summary>Show table</summary><div class="scroll" id="revenueTable"></div></details>
+      </section>
+      <section class="card">
+        <h2>Bookings created per day</h2>
+        <p class="sub">All holds, including ones that expired or were cancelled</p>
+        <div class="chart" id="bookingsChart"></div>
+      </section>
+    </div>
+
+    <div class="grid-2">
+      <section class="card">
+        <h2>Revenue by travel class (INR)</h2>
+        <p class="sub">Confirmed bookings in range</p>
+        <div class="chart" id="classChart"></div>
+      </section>
+      <section class="card">
+        <h2>Top routes</h2>
+        <p class="sub">By confirmed revenue</p>
+        <div class="scroll" id="routes"></div>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2>Trains</h2>
+      <p class="sub">Performance per train in range</p>
+      <div class="scroll" id="trains"></div>
+    </section>
+
+    <section class="card">
+      <div class="row" style="justify-content: space-between">
+        <div><h2>Bookings</h2><p class="sub">Most recent first</p></div>
+        <select id="statusFilter">
+          <option value="">All statuses</option><option>PENDING_PAYMENT</option><option>CONFIRMED</option>
+          <option>CANCELLED</option><option>EXPIRED</option><option>FAILED</option>
+        </select>
+      </div>
+      <div class="scroll" id="bookings"></div>
+    </section>
+
+    <div class="grid-2">
+      <section class="card">
+        <h2>Train operations</h2>
+        <p class="sub">Publish real-time status. Cancelling a run refunds every passenger in full; delays notify them.</p>
+        <div class="row">
+          <select id="opsTrain"></select>
+          <input id="opsDate" type="date">
+          <button class="ghost" id="opsLoad">Load run</button>
+        </div>
+        <div id="opsRun" class="msg" style="margin:10px 0"></div>
+        <div class="row">
+          <select id="opsStatus"><option>SCHEDULED</option><option>DELAYED</option><option>CANCELLED</option></select>
+          <input id="opsDelay" type="number" min="0" max="1440" value="0" style="width:110px" aria-label="Delay minutes">
+          <input id="opsReason" placeholder="Reason (optional)">
+          <button id="opsApply">Apply</button>
+        </div>
+        <div class="msg" id="opsMsg"></div>
+      </section>
+      <section class="card">
+        <h2>Live seat map</h2>
+        <p class="sub">Server-Sent Events: updates as passengers hold, pay or release seats</p>
+        <div class="row" style="margin-bottom:10px">
+          <input id="smRun" placeholder="Run id" style="width:90px">
+          <input id="smFrom" placeholder="From" value="NDLS" style="width:80px">
+          <input id="smTo" placeholder="To" value="BCT" style="width:80px">
+          <button class="ghost" id="smGo">Watch</button>
+        </div>
+        <div class="legend"><span><i style="background:var(--series-1)"></i>Available</span><span><i style="background:var(--held)"></i>Held (awaiting payment)</span><span><i style="background:var(--booked)"></i>Booked</span></div>
+        <div class="msg" id="smMsg"></div>
+        <div class="seatmap" id="seatmap"></div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<div class="tip" id="tip"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const state = { gw: localStorage.getItem('rf.gw') || 'http://localhost:8080', token: localStorage.getItem('rf.token') };
+const inr = (v) => '₹' + Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+const num = (v) => Number(v || 0).toLocaleString('en-IN');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+async function api(path, opts = {}) {
+  const res = await fetch(state.gw + path, {
+    ...opts,
+    headers: { 'Content-Type': 'application/json', ...(state.token ? { Authorization: 'Bearer ' + state.token } : {}), ...(opts.headers || {}) },
+  });
+  if (res.status === 401) { logout(); throw new Error('Session expired'); }
+  const body = res.status === 204 ? null : await res.json().catch(() => null);
+  if (!res.ok) throw new Error(body?.message || res.statusText);
+  return body;
+}
+
+// ---------------------------------------------------------------- auth
+$('gw').value = state.gw;
+$('loginForm').onsubmit = async (e) => {
+  e.preventDefault();
+  state.gw = $('gw').value.replace(/\/$/, '');
+  try {
+    const r = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ email: $('email').value, password: $('password').value }) });
+    if (r.user.role !== 'ADMIN') throw new Error('This account is not an admin');
+    state.token = r.accessToken;
+    localStorage.setItem('rf.token', state.token); localStorage.setItem('rf.gw', state.gw);
+    start();
+  } catch (err) { $('loginMsg').textContent = err.message; $('loginMsg').className = 'msg err'; }
+};
+function logout() { localStorage.removeItem('rf.token'); state.token = null; $('app').classList.add('hidden'); $('login').classList.remove('hidden'); }
+$('logout').onclick = logout;
+
+// ---------------------------------------------------------------- charts (SVG, hover layer included)
+const tip = $('tip');
+function showTip(evt, html) {
+  tip.innerHTML = html; tip.style.display = 'block';
+  const x = Math.min(evt.pageX + 12, window.scrollX + innerWidth - tip.offsetWidth - 8);
+  tip.style.left = x + 'px'; tip.style.top = (evt.pageY - tip.offsetHeight - 10) + 'px';
+}
+function hideTip() { tip.style.display = 'none'; }
+
+function niceMax(v) { if (v <= 0) return 1; const p = 10 ** Math.floor(Math.log10(v)); return Math.ceil(v / p) * p; }
+const fmtDay = (d) => new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+
+/** Single-series time chart. kind: 'line' (crosshair tooltip) or 'bar' (per-bar tooltip). */
+function timeChart(el, rows, key, kind, fmt) {
+  const W = 560, H = 220, m = { t: 10, r: 12, b: 26, l: 56 };
+  const iw = W - m.l - m.r, ih = H - m.t - m.b;
+  const max = niceMax(Math.max(...rows.map((r) => Number(r[key]))));
+  const x = (i) => m.l + (rows.length === 1 ? iw / 2 : (i / (rows.length - 1)) * iw);
+  const y = (v) => m.t + ih - (Number(v) / max) * ih;
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(key)} per day">`;
+  for (let k = 0; k <= 4; k++) {
+    const v = (max / 4) * k, yy = y(v);
+    s += `<line x1="${m.l}" x2="${W - m.r}" y1="${yy}" y2="${yy}" stroke="var(--grid)" stroke-width="1"/>`;
+    s += `<text x="${m.l - 8}" y="${yy + 4}" text-anchor="end">${fmt(v)}</text>`;
+  }
+  const step = Math.max(1, Math.ceil(rows.length / 6));
+  rows.forEach((r, i) => { if (i % step === 0 || i === rows.length - 1) s += `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${fmtDay(r.day)}</text>`; });
+  if (kind === 'bar') {
+    const bw = Math.max(2, Math.min(22, iw / rows.length - 2));
+    rows.forEach((r, i) => {
+      const h = Math.max(0, m.t + ih - y(r[key]));
+      if (h > 0) s += `<path d="M${x(i) - bw / 2},${m.t + ih} v${-Math.max(h - 4, 0)} q0,-4 4,-4 h${bw - 8} q4,0 4,4 v${Math.max(h - 4, 0)} z" fill="var(--series-1)"/>`;
+      s += `<rect class="hit" data-i="${i}" x="${x(i) - Math.max(bw, 10) / 2}" y="${m.t}" width="${Math.max(bw, 10)}" height="${ih}" fill="transparent"/>`;
+    });
+  } else {
+    const pts = rows.map((r, i) => `${x(i)},${y(r[key])}`).join(' ');
+    s += `<polyline points="${pts}" fill="none" stroke="var(--series-1)" stroke-width="2" stroke-linejoin="round"/>`;
+    s += `<line id="${el.id}-xh" y1="${m.t}" y2="${m.t + ih}" stroke="var(--text-secondary)" stroke-dasharray="3 3" visibility="hidden"/>`;
+    s += `<circle id="${el.id}-dot" r="4.5" fill="var(--series-1)" stroke="var(--surface-1)" stroke-width="2" visibility="hidden"/>`;
+    s += `<rect class="hit-area" x="${m.l}" y="${m.t}" width="${iw}" height="${ih}" fill="transparent"/>`;
+  }
+  s += `<line x1="${m.l}" x2="${W - m.r}" y1="${m.t + ih}" y2="${m.t + ih}" stroke="var(--text-secondary)" stroke-width="1"/></svg>`;
+  el.innerHTML = s;
+  const svg = el.querySelector('svg');
+  const label = (r) => `${fmtDay(r.day)}<br><b>${fmt(r[key])}</b>`;
+  if (kind === 'bar') {
+    svg.querySelectorAll('.hit').forEach((h) => {
+      h.onmousemove = (e) => showTip(e, label(rows[h.dataset.i]));
+      h.onmouseleave = hideTip;
+    });
+  } else {
+    const area = svg.querySelector('.hit-area'), xh = $(el.id + '-xh'), dot = $(el.id + '-dot');
+    area.onmousemove = (e) => {
+      const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
+      const px = pt.matrixTransform(svg.getScreenCTM().inverse()).x;
+      const i = Math.max(0, Math.min(rows.length - 1, Math.round(((px - m.l) / iw) * (rows.length - 1))));
+      xh.setAttribute('x1', x(i)); xh.setAttribute('x2', x(i)); xh.setAttribute('visibility', 'visible');
+      dot.setAttribute('cx', x(i)); dot.setAttribute('cy', y(rows[i][key])); dot.setAttribute('visibility', 'visible');
+      showTip(e, label(rows[i]));
+    };
+    area.onmouseleave = () => { hideTip(); xh.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); };
+  }
+}
+
+/** Horizontal bars with direct value labels (few categories). */
+function barList(el, rows, labelKey, valueKey, fmt) {
+  if (!rows.length) { el.innerHTML = '<p class="sub">No confirmed bookings in range.</p>'; return; }
+  const W = 560, rowH = 30, m = { l: 70, r: 90 }, H = rows.length * rowH + 4;
+  const max = Math.max(...rows.map((r) => Number(r[valueKey]))) || 1;
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Revenue by class">`;
+  rows.forEach((r, i) => {
+    const w = (Number(r[valueKey]) / max) * (W - m.l - m.r), yy = i * rowH + 6;
+    s += `<text x="${m.l - 8}" y="${yy + 13}" text-anchor="end" style="fill:var(--text-primary)">${esc(r[labelKey])}</text>`;
+    s += `<rect x="${m.l}" y="${yy}" width="${Math.max(w, 2)}" height="18" rx="4" fill="var(--series-1)"/>`;
+    s += `<text x="${m.l + w + 6}" y="${yy + 13}">${fmt(r[valueKey])} · ${num(r.seats)} seats</text>`;
+  });
+  el.innerHTML = s + '</svg>';
+}
+
+function table(el, cols, rows) {
+  el.innerHTML = rows.length
+    ? `<table><thead><tr>${cols.map((c) => `<th class="${c.num ? 'num' : ''}">${c.h}</th>`).join('')}</tr></thead><tbody>${
+        rows.map((r) => `<tr>${cols.map((c) => `<td class="${c.num ? 'num' : ''}">${c.f ? c.f(r) : esc(r[c.k])}</td>`).join('')}</tr>`).join('')}</tbody></table>`
+    : '<p class="sub">No data yet.</p>';
+}
+
+// ---------------------------------------------------------------- data
+async function loadAnalytics() {
+  const d = $('days').value;
+  const [sum, daily, routes, trains, classes] = await Promise.all([
+    api(`/api/admin/analytics/summary?days=${d}`), api(`/api/admin/analytics/daily?days=${d}`),
+    api(`/api/admin/analytics/top-routes?days=${d}`), api(`/api/admin/analytics/trains?days=${d}`),
+    api(`/api/admin/analytics/classes?days=${d}`)]);
+  const kpi = (label, value, note = '') => `<div class="kpi"><div class="label">${label}</div><div class="value">${value}</div><div class="note">${note}</div></div>`;
+  $('kpis').innerHTML = [
+    kpi('Net revenue', inr(sum.net_revenue), `${inr(sum.gross_revenue)} gross − ${inr(sum.refunds)} refunds`),
+    kpi('Confirmed bookings', num(sum.confirmed), `of ${num(sum.total_bookings)} holds`),
+    kpi('Hold → paid conversion', `${sum.conversion_rate}%`, `${num(sum.expired)} expired · ${num(sum.failed)} failed`),
+    kpi('Seats sold', num(sum.seats_sold), `avg ticket ${inr(sum.avg_ticket_value)}`),
+    kpi('Payment success', `${sum.payment_success_rate}%`, 'verified captures vs failures'),
+    kpi('Cancellations', num(sum.cancelled), 'by passengers or operator'),
+  ].join('');
+  timeChart($('revenueChart'), daily, 'revenue', 'line', inr);
+  timeChart($('bookingsChart'), daily, 'bookings', 'bar', num);
+  table($('revenueTable'), [{ h: 'Day', k: 'day' }, { h: 'Bookings', k: 'bookings', num: 1 }, { h: 'Confirmed', k: 'confirmed', num: 1 },
+    { h: 'Revenue', num: 1, f: (r) => inr(r.revenue) }, { h: 'Refunds', num: 1, f: (r) => inr(r.refunds) }], [...daily].reverse());
+  barList($('classChart'), classes, 'coach_type', 'revenue', inr);
+  table($('routes'), [{ h: 'Route', f: (r) => `${esc(r.from_station)} → ${esc(r.to_station)}` }, { h: 'Bookings', k: 'bookings', num: 1 },
+    { h: 'Seats', k: 'seats', num: 1 }, { h: 'Revenue', num: 1, f: (r) => inr(r.revenue) }], routes);
+  table($('trains'), [{ h: 'Train', f: (r) => `${esc(r.train_number)} · ${esc(r.train_name)}` }, { h: 'Bookings', k: 'bookings', num: 1 },
+    { h: 'Seats', k: 'seats', num: 1 }, { h: 'Cancellations', k: 'cancellations', num: 1 }, { h: 'Revenue', num: 1, f: (r) => inr(r.revenue) }], trains);
+}
+
+async function loadBookings() {
+  const st = $('statusFilter').value;
+  const page = await api(`/api/admin/bookings?size=25${st ? '&status=' + st : ''}`);
+  table($('bookings'), [
+    { h: 'PNR', k: 'pnr' }, { h: 'Status', f: (b) => `<span class="badge ${b.status}">● ${b.status.replace('_', ' ')}</span>` },
+    { h: 'Train', f: (b) => `${esc(b.trainNumber)}` }, { h: 'Journey', f: (b) => `${esc(b.fromStation)} → ${esc(b.toStation)} · ${esc(b.journeyDate)}` },
+    { h: 'Class', k: 'coachType' }, { h: 'Seats', f: (b) => esc(b.passengers.map((p) => p.seat).join(', ')) },
+    { h: 'Amount', num: 1, f: (b) => inr(b.totalAmount) },
+    { h: 'Refund', num: 1, f: (b) => (Number(b.refundAmount) > 0 ? `${inr(b.refundAmount)} (${esc(b.refundStatus)})` : '—') },
+    { h: '', f: (b) => (['CONFIRMED', 'PENDING_PAYMENT'].includes(b.status) ? `<button class="danger" data-cancel="${b.id}">Cancel</button>` : '') },
+  ], page.content);
+  $('bookings').querySelectorAll('[data-cancel]').forEach((btn) => btn.onclick = async () => {
+    if (!confirm('Cancel this booking? The refund policy will apply.')) return;
+    try { await api(`/api/admin/bookings/${btn.dataset.cancel}/cancel`, { method: 'POST' }); loadBookings(); } catch (e) { alert(e.message); }
+  });
+}
+
+// ---------------------------------------------------------------- operations
+let currentRun = null;
+async function loadTrains() {
+  const trains = await api('/api/trains');
+  $('opsTrain').innerHTML = trains.map((t) => `<option value="${esc(t.number)}">${esc(t.number)} · ${esc(t.name)}</option>`).join('');
+  $('opsDate').value = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+}
+$('opsLoad').onclick = async () => {
+  try {
+    currentRun = await api(`/api/trains/${$('opsTrain').value}/runs/${$('opsDate').value}`);
+    $('opsRun').innerHTML = `Run <b>#${currentRun.runId}</b> · ${esc(currentRun.runDate)} · <span class="badge ${currentRun.status}">● ${currentRun.status}</span>${currentRun.delayMinutes ? ` (+${currentRun.delayMinutes} min)` : ''}`;
+    $('smRun').value = currentRun.runId;
+  } catch (e) { $('opsRun').textContent = e.message; }
+};
+$('opsApply').onclick = async () => {
+  if (!currentRun) { $('opsMsg').textContent = 'Load a run first.'; return; }
+  const status = $('opsStatus').value;
+  if (status === 'CANCELLED' && !confirm('Cancel this run? Every passenger will be refunded in full.')) return;
+  try {
+    currentRun = await api(`/api/trains/runs/${currentRun.runId}/status`, { method: 'PATCH',
+      body: JSON.stringify({ status, delayMinutes: Number($('opsDelay').value || 0), reason: $('opsReason').value || null }) });
+    $('opsMsg').className = 'msg'; $('opsMsg').textContent = `Run #${currentRun.runId} is now ${currentRun.status}. Passengers are being notified.`;
+    $('opsLoad').click();
+  } catch (e) { $('opsMsg').className = 'msg err'; $('opsMsg').textContent = e.message; }
+};
+
+// ---------------------------------------------------------------- live seat map (SSE)
+let source = null;
+$('smGo').onclick = () => {
+  if (source) source.close();
+  const url = `${state.gw}/api/availability/runs/${encodeURIComponent($('smRun').value)}/stream?from=${encodeURIComponent($('smFrom').value)}&to=${encodeURIComponent($('smTo').value)}`;
+  source = new EventSource(url);
+  $('smMsg').textContent = 'Connecting…';
+  source.addEventListener('availability', (e) => {
+    const a = JSON.parse(e.data);
+    $('smMsg').textContent = `${a.trainNumber} ${a.trainName} · ${a.fromStation} → ${a.toStation} · updated ${new Date(a.generatedAt).toLocaleTimeString()} · ` +
+      a.classes.map((c) => `${c.coachType}: ${c.available}/${c.totalSeats} free`).join(' · ');
+    $('seatmap').innerHTML = a.seatMap.map((c) => `<div class="coach"><h3>${esc(c.coachCode)} · ${esc(c.coachType)}</h3><div class="seats">${
+      c.seats.map((s) => `<div class="seat ${s.status}" title="${esc(s.seat)}: ${s.status.toLowerCase()}">${esc(s.seat.split('-')[1])}</div>`).join('')}</div></div>`).join('');
+  });
+  source.onerror = () => { $('smMsg').textContent = 'Stream interrupted — the browser will reconnect automatically.'; };
+};
+
+// ---------------------------------------------------------------- boot
+async function refreshAll() {
+  try { await Promise.all([loadAnalytics(), loadBookings()]); } catch (e) { console.error(e); }
+}
+$('refresh').onclick = refreshAll;
+$('days').onchange = loadAnalytics;
+$('statusFilter').onchange = loadBookings;
+function start() {
+  $('login').classList.add('hidden'); $('app').classList.remove('hidden');
+  refreshAll(); loadTrains();
+}
+if (state.token) start();
+</script>
+</body>
+</html>

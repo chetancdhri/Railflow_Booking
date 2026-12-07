@@ -1,0 +1,64 @@
+server:
+  port: 8083
+  shutdown: graceful
+
+spring:
+  application:
+    name: booking-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/railflow_booking}
+    username: ${DB_USER:railflow}
+    password: ${DB_PASSWORD:railflow}
+    hikari:
+      maximum-pool-size: 20
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  data:
+    redis:
+      repositories:
+        enabled: false
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 500ms
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+    consumer:
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+    listener:
+      ack-mode: record
+      concurrency: 3
+  mvc:
+    async:
+      request-timeout: -1
+  autoconfigure:
+    exclude: org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration
+
+railflow:
+  booking:
+    hold-ttl: ${BOOKING_HOLD_TTL:10m}
+    expiry-grace: 30s
+    max-passengers: 6
+    max-active-holds-per-user: 3
+    allocation-attempts: 5
+    min-time-before-departure: 30m
+    train-service-url: ${TRAIN_SERVICE_URL:http://localhost:8082}
+  security:
+    jwt-secret: ${JWT_SECRET:dev-only-secret-change-me-dev-only-secret-change-me-0123456789}
+    public-paths:
+      - /api/availability/**
+
+management:
+  endpoints.web.exposure.include: health,info,prometheus
+  endpoint.health.probes.enabled: true
+  metrics.tags.application: ${spring.application.name}
+
+logging:
+  pattern:
+    level: "%5p [${spring.application.name},%X{requestId:-}]"

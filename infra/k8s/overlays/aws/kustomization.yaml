@@ -1,0 +1,44 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: railflow
+resources:
+  - ../../base
+  - external-secret.yaml
+configMapGenerator:
+  - name: railflow-config
+    behavior: merge
+    literals:
+      - DB_HOST=REPLACE_WITH_RDS_ENDPOINT          # terraform output rds_endpoint
+      - REDIS_HOST=REPLACE_WITH_ELASTICACHE_ENDPOINT
+      - KAFKA_BOOTSTRAP=REPLACE_WITH_MSK_BOOTSTRAP
+      - PAYMENT_PROVIDER=razorpay
+      - SMTP_HOST=email-smtp.ap-south-1.amazonaws.com
+      - SMTP_PORT=587
+      - RAILFLOW_KAFKA_REPLICAS=3
+images:   # CI pins these to the commit SHA
+  - { name: railflow/api-gateway, newName: ACCOUNT.dkr.ecr.ap-south-1.amazonaws.com/railflow/api-gateway, newTag: latest }
+  - { name: railflow/auth-service, newName: ACCOUNT.dkr.ecr.ap-south-1.amazonaws.com/railflow/auth-service, newTag: latest }
+  - { name: railflow/train-service, newName: ACCOUNT.dkr.ecr.ap-south-1.amazonaws.com/railflow/train-service, newTag: latest }
+  - { name: railflow/booking-service, newName: ACCOUNT.dkr.ecr.ap-south-1.amazonaws.com/railflow/booking-service, newTag: latest }
+  - { name: railflow/payment-service, newName: ACCOUNT.dkr.ecr.ap-south-1.amazonaws.com/railflow/payment-service, newTag: latest }
+  - { name: railflow/notification-service, newName: ACCOUNT.dkr.ecr.ap-south-1.amazonaws.com/railflow/notification-service, newTag: latest }
+  - { name: railflow/analytics-service, newName: ACCOUNT.dkr.ecr.ap-south-1.amazonaws.com/railflow/analytics-service, newTag: latest }
+patches:
+  # AWS Load Balancer Controller instead of nginx; long idle timeout for SSE
+  - target: { kind: Ingress, name: railflow }
+    patch: |-
+      - op: replace
+        path: /spec/ingressClassName
+        value: alb
+      - op: add
+        path: /metadata/annotations/alb.ingress.kubernetes.io~1scheme
+        value: internet-facing
+      - op: add
+        path: /metadata/annotations/alb.ingress.kubernetes.io~1target-type
+        value: ip
+      - op: add
+        path: /metadata/annotations/alb.ingress.kubernetes.io~1load-balancer-attributes
+        value: idle_timeout.timeout_seconds=3600
+      - op: replace
+        path: /spec/rules/0/host
+        value: api.railflow.dev

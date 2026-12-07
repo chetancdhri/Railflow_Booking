@@ -1,0 +1,42 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: railflow
+resources:
+  - ../../base
+  - infra.yaml
+configMapGenerator:
+  - name: postgres-init
+    files: [init.sql=postgres-init.sql]
+secretGenerator:
+  - name: railflow-secrets
+    literals:
+      - DB_USER=railflow
+      - DB_PASSWORD=railflow
+      - JWT_SECRET=local-k8s-secret-change-me-local-k8s-secret-change-me-0001
+      - ADMIN_EMAIL=admin@railflow.dev
+      - ADMIN_PASSWORD=Admin@12345
+images:
+  - { name: railflow/api-gateway, newTag: local }
+  - { name: railflow/auth-service, newTag: local }
+  - { name: railflow/train-service, newTag: local }
+  - { name: railflow/booking-service, newTag: local }
+  - { name: railflow/payment-service, newTag: local }
+  - { name: railflow/notification-service, newTag: local }
+  - { name: railflow/analytics-service, newTag: local }
+patches:
+  # small dev cluster: one replica each, no autoscaling floor
+  - target: { kind: Deployment, labelSelector: "part-of=railflow" }
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+  - target: { kind: HorizontalPodAutoscaler }
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 1
+  - target: { kind: PodDisruptionBudget }
+    patch: |-
+      - op: replace
+        path: /spec/minAvailable
+        value: 0

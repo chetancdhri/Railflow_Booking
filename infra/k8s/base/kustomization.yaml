@@ -1,0 +1,15 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: railflow
+resources:
+  - namespace.yaml
+  - config.yaml
+  - network-policy.yaml
+  - ingress.yaml
+  - api-gateway.yaml
+  - auth-service.yaml
+  - train-service.yaml
+  - booking-service.yaml
+  - payment-service.yaml
+  - notification-service.yaml
+  - analytics-service.yaml

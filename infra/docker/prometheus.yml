@@ -1,0 +1,14 @@
+global:
+  scrape_interval: 15s
+scrape_configs:
+  - job_name: railflow
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets:
+          - api-gateway:8080
+          - auth-service:8081
+          - train-service:8082
+          - booking-service:8083
+          - payment-service:8084
+          - notification-service:8085
+          - analytics-service:8086

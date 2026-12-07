@@ -1,0 +1,20 @@
+# Only the gateway is reachable from outside the namespace; services talk to each other freely inside it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress-from-outside
+spec:
+  podSelector: { matchLabels: { part-of: railflow } }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ podSelector: {} }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-gateway-ingress
+spec:
+  podSelector: { matchLabels: { app: api-gateway } }
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{ port: 8080 }]

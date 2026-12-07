@@ -1,0 +1,4 @@
+com.railflow.common.security.RailflowJwtAutoConfiguration
+com.railflow.common.security.RailflowSecurityAutoConfiguration
+com.railflow.common.web.RailflowWebAutoConfiguration
+com.railflow.common.messaging.RailflowMessagingAutoConfiguration

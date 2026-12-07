@@ -1,0 +1,176 @@
+name: railflow
+
+x-service: &service
+  restart: unless-stopped
+  networks: [railflow]
+  environment: &env
+    JWT_SECRET: ${JWT_SECRET:-local-compose-secret-change-me-local-compose-secret-change-me}
+    DB_USER: railflow
+    DB_PASSWORD: railflow
+    REDIS_HOST: redis
+    KAFKA_BOOTSTRAP: kafka:9092
+    JAVA_OPTS: "-XX:MaxRAMPercentage=75 -XX:+UseSerialGC -Xss512k"
+  depends_on: &deps
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+    kafka: { condition: service_healthy }
+
+services:
+  # ------------------------------------------------------------------ infrastructure
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: railflow
+      POSTGRES_PASSWORD: railflow
+      POSTGRES_DB: railflow
+    volumes:
+      - ./infra/docker/postgres-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - pgdata:/var/lib/postgresql/data
+    ports: ["5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U railflow -d railflow_analytics"]
+      interval: 5s
+      retries: 20
+    networks: [railflow]
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+    networks: [railflow]
+
+  kafka:
+    image: apache/kafka:3.8.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_NUM_PARTITIONS: 6
+    ports: ["29092:29092"]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 10s
+      retries: 20
+    networks: [railflow]
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports: ["8025:8025"]   # web UI for all emails sent by notification-service
+    networks: [railflow]
+
+  # ------------------------------------------------------------------ services
+  auth-service:
+    <<: *service
+    build: { context: ., args: { MODULE: auth-service } }
+    image: railflow/auth-service:local
+    environment:
+      <<: *env
+      DB_URL: jdbc:postgresql://postgres:5432/railflow_auth
+      ADMIN_EMAIL: admin@railflow.dev
+      ADMIN_PASSWORD: Admin@12345
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  train-service:
+    <<: *service
+    build: { context: ., args: { MODULE: train-service } }
+    image: railflow/train-service:local
+    environment:
+      <<: *env
+      DB_URL: jdbc:postgresql://postgres:5432/railflow_train
+
+  booking-service:
+    <<: *service
+    build: { context: ., args: { MODULE: booking-service } }
+    image: railflow/booking-service:local
+    environment:
+      <<: *env
+      DB_URL: jdbc:postgresql://postgres:5432/railflow_booking
+      TRAIN_SERVICE_URL: http://train-service:8082
+
+  payment-service:
+    <<: *service
+    build: { context: ., args: { MODULE: payment-service } }
+    image: railflow/payment-service:local
+    environment:
+      <<: *env
+      DB_URL: jdbc:postgresql://postgres:5432/railflow_payment
+      PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-mock}
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+
+  notification-service:
+    <<: *service
+    build: { context: ., args: { MODULE: notification-service } }
+    image: railflow/notification-service:local
+    environment:
+      <<: *env
+      DB_URL: jdbc:postgresql://postgres:5432/railflow_notification
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+
+  analytics-service:
+    <<: *service
+    build: { context: ., args: { MODULE: analytics-service } }
+    image: railflow/analytics-service:local
+    environment:
+      <<: *env
+      DB_URL: jdbc:postgresql://postgres:5432/railflow_analytics
+
+  api-gateway:
+    <<: *service
+    build: { context: ., args: { MODULE: api-gateway } }
+    image: railflow/api-gateway:local
+    ports: ["8080:8080"]
+    environment:
+      <<: *env
+      AUTH_SERVICE_URL: http://auth-service:8081
+      TRAIN_SERVICE_URL: http://train-service:8082
+      BOOKING_SERVICE_URL: http://booking-service:8083
+      PAYMENT_SERVICE_URL: http://payment-service:8084
+      NOTIFICATION_SERVICE_URL: http://notification-service:8085
+      ANALYTICS_SERVICE_URL: http://analytics-service:8086
+      CORS_ORIGINS: "http://localhost:*"
+    depends_on:
+      redis: { condition: service_healthy }
+
+  admin-dashboard:
+    image: nginx:1.27-alpine
+    volumes:
+      - ./admin-dashboard:/usr/share/nginx/html:ro
+    ports: ["3000:80"]
+    networks: [railflow]
+
+  # ------------------------------------------------------------------ observability (optional)
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    profiles: [observability]
+    volumes:
+      - ./infra/docker/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports: ["9090:9090"]
+    networks: [railflow]
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    profiles: [observability]
+    ports: ["3001:3000"]
+    networks: [railflow]
+
+networks:
+  railflow:
+
+volumes:
+  pgdata:

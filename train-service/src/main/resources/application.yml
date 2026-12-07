@@ -1,0 +1,50 @@
+server:
+  port: 8082
+  shutdown: graceful
+
+spring:
+  application:
+    name: train-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/railflow_train}
+    username: ${DB_USER:railflow}
+    password: ${DB_PASSWORD:railflow}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  data:
+    redis:
+      repositories:
+        enabled: false
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+  cache:
+    type: redis
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+  autoconfigure:
+    exclude: org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration
+
+railflow:
+  security:
+    jwt-secret: ${JWT_SECRET:dev-only-secret-change-me-dev-only-secret-change-me-0123456789}
+    public-paths:
+      - /api/trains/search
+      - /api/trains/runs/*/journey
+      - /api/trains/runs/*
+      - /api/trains/*/runs/*
+      - /api/stations
+
+management:
+  endpoints.web.exposure.include: health,info,prometheus
+  endpoint.health.probes.enabled: true
+  metrics.tags.application: ${spring.application.name}
+
+logging:
+  pattern:
+    level: "%5p [${spring.application.name},%X{requestId:-}]"
