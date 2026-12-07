@@ -1,10 +1,10 @@
 # 🚆 RailFlow — Distributed Railway Reservation Platform
 
-RailFlow is a railway booking backend built as Spring Boot microservices. It handles **thousands of passengers competing for the same seats**: no seat is ever sold twice, abandoned holds release themselves, and payments, confirmations, cancellations and refunds stay consistent across services without distributed transactions.
+RailFlow is a railway reservation platform built as Spring Boot microservices with a React passenger app. It handles **thousands of passengers competing for the same seats**: no seat is ever sold twice, abandoned holds release themselves, full trains fall back to **RAC and a waitlist that upgrades itself**, and payments, confirmations, cancellations and refunds stay consistent across services without distributed transactions.
 
 ```
-Java 21 · Spring Boot 3.3 · Spring Cloud Gateway · PostgreSQL 16 · Redis 7 · Kafka 3.8
-Docker · Kubernetes (Kustomize) · AWS (EKS, RDS, ElastiCache, MSK) via Terraform · GitHub Actions
+Java 21 · Spring Boot 3.3 · Spring Cloud Gateway · PostgreSQL 16 · Redis 7 · Kafka 3.8 · React 18 + Vite + TypeScript
+OpenTelemetry · Jaeger · Prometheus · Grafana · Docker · Kubernetes (Kustomize) · AWS (EKS, RDS, ElastiCache, MSK) · Terraform
 ```
 
 | What it proves | How |
@@ -15,8 +15,17 @@ Docker · Kubernetes (Kustomize) · AWS (EKS, RDS, ElastiCache, MSK) via Terrafo
 | **Exactly-once effects over at-least-once Kafka** | Transactional outbox + idempotent consumers |
 | **Saga with compensation** | Paid but seats lost → `BOOKING_FAILED` → automatic full refund |
 | **Real-time availability** | Server-Sent Events fanned out across replicas via Redis Pub/Sub |
-| **Payment security** | HMAC-verified checkout callbacks and webhooks (Razorpay adapter + sandbox) |
-| **Production operations** | Probes, HPA, PDB, NetworkPolicy, rate limiting, circuit breakers, Prometheus metrics |
+| **RAC & waitlist with auto-promotion** | FIFO queue per run/class; a cancellation promotes RAC → confirmed and WL → RAC in one serialised transaction; charting refunds whoever is still waitlisted |
+| **Payment security** | HMAC-verified checkout callbacks and webhooks (Razorpay adapter + sandbox); partial refunds accumulate and are capped |
+| **Zero-trust auth** | RS256 tokens signed only by auth-service, verified everywhere via JWKS; brute-force lockout; append-only audit log |
+| **One trace per request, across Kafka** | OpenTelemetry context is persisted in the outbox row and restored by the relay, so gateway → booking → Kafka → payment/notification/analytics is one trace |
+| **Production operations** | Probes, HPA, PDB, NetworkPolicy, rate limiting, circuit breakers, Grafana dashboard, 13 Prometheus alerts |
+
+| Passenger app: live seat map over SSE | Ticket with waitlist status |
+|---|---|
+| ![Seat selection with live availability](docs/web-seatmap.png) | ![A waitlisted ticket showing booking vs current status](docs/web-ticket-waitlist.png) |
+| **One booking = one trace across 5 services (Jaeger)** | **Grafana overview (RED + business + security)** |
+| ![Jaeger trace spanning the gateway, booking, Kafka relay, payment, notification and analytics](docs/jaeger-trace.png) | ![Grafana dashboard](docs/grafana-overview.png) |
 
 ![Admin dashboard: KPIs, revenue trends, bookings, train operations and the live SSE seat map](docs/dashboard.png)
 
@@ -26,7 +35,7 @@ Docker · Kubernetes (Kustomize) · AWS (EKS, RDS, ElastiCache, MSK) via Terrafo
 
 ```mermaid
 flowchart LR
-    U[Web / Mobile] -->|HTTPS| GW[API Gateway<br/>JWT · rate limit · circuit breaker]
+    U[Passenger web app<br/>React · nginx] -->|/api, SSE| GW[API Gateway<br/>JWT/JWKS · rate limit · circuit breaker]
     A[Admin Dashboard] --> GW
     GW --> AUTH[auth-service]
     GW --> TRAIN[train-service]
@@ -39,6 +48,8 @@ flowchart LR
     BOOK <-->|seat holds · Lua · TTL<br/>Pub/Sub availability| R[(Redis)]
     TRAIN <-->|search cache| R
     GW <-->|token buckets| R
+    GW -. JWKS .-> AUTH
+    BOOK -. JWKS .-> AUTH
     PAY <-->|orders · refunds| PG[[Razorpay]]
 
     TRAIN -- train.events --> K{{Kafka}}
@@ -57,12 +68,13 @@ flowchart LR
 | Service | Port | Responsibility |
 |---|---|---|
 | `api-gateway` | 8080 | Edge JWT validation, header anti-spoofing, Redis token-bucket rate limiting (per user/IP), Resilience4j circuit breakers, CORS, request IDs |
-| `auth-service` | 8081 | Registration, login, JWT access tokens, **rotating refresh tokens with reuse detection**, admin user management |
+| `auth-service` | 8081 | Registration, login, **RS256 access tokens + JWKS endpoint**, rotating refresh tokens with reuse detection, **brute-force lockout, append-only audit log**, admin user management |
 | `train-service` | 8082 | Stations, trains, coaches, routes, dated runs, search with day-rollover handling, fares, **real-time run status** → `train.events` |
-| `booking-service` | 8083 | Seat allocation, **Redis seat locks**, bookings, cancellations/refund policy, expiry sweeper, payment saga, **SSE live seat map** |
-| `payment-service` | 8084 | Payment intents, provider orders, signature verification, webhooks, refunds (Razorpay or sandbox) |
+| `booking-service` | 8083 | Seat allocation, **Redis seat locks**, bookings, **RAC/waitlist queue, auto-promotion and charting**, cancellations/refund policy, expiry sweeper, payment saga, **SSE live seat map** |
+| `payment-service` | 8084 | Payment intents, provider orders, signature verification, webhooks, full and partial refunds (Razorpay or sandbox) |
 | `notification-service` | 8085 | Email (SMTP) + in-app inbox for every booking/payment/delay event |
 | `analytics-service` | 8086 | CQRS read model of bookings/payments; admin KPIs, revenue trends, routes, trains |
+| `web-app` | 3001 | Passenger app (React + Vite + TS): search, live seat picker, RAC/WL booking, checkout with hold countdown, trips, PNR status, inbox |
 | `admin-dashboard` | 3000 | Static admin UI: KPIs, charts, bookings, train operations, live seat map |
 
 There's a deeper write-up, with sequence diagrams, failure modes and scaling notes, in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**. Interview talking points are in **[docs/INTERVIEW_GUIDE.md](docs/INTERVIEW_GUIDE.md)**.
@@ -106,18 +118,23 @@ sequenceDiagram
 Prerequisites: Java 21, Maven 3.9+, Docker. `jq` is needed for the smoke test.
 
 ```bash
-make up          # mvn package → docker images → postgres, redis, kafka, mailpit, 7 services, dashboard
-make smoke       # end-to-end: register → search → hold → pay → CONFIRMED → cancel → refund → emails → analytics
+make up          # dev signing key → mvn package → images → postgres, redis, kafka, mailpit, jaeger, 7 services, 2 UIs
+make smoke       # end-to-end: book → pay → confirm → cancel → refund → JWKS & forged-token check → lockout & audit
+                 #             → fill a small train → RAC → WL → cancellation promotes RAC→CNF and WL→RAC
 ```
 
 | URL | What |
 |---|---|
-| http://localhost:8080 | API gateway (all `/api/**`) |
+| http://localhost:3001 | **Passenger web app** |
 | http://localhost:3000 | Admin dashboard (`admin@railflow.dev` / `Admin@12345`) |
+| http://localhost:8080 | API gateway (all `/api/**`, `/.well-known/jwks.json`) |
+| http://localhost:16686 | Jaeger: distributed traces |
 | http://localhost:8025 | Mailpit: every email the platform sends |
 | http://localhost:808{1..6}/swagger-ui.html | OpenAPI per service (inside the compose network) |
 
-Optional: `docker compose --profile observability up -d` adds Prometheus (:9090) and Grafana (:3001).
+`docker compose --profile observability up -d` adds Prometheus with the alert rules (:9090) and Grafana with the provisioned RailFlow dashboard (:3002).
+
+Web app development: `cd web-app && npm install && npm run dev` (Vite on :5173, proxies `/api` to the gateway).
 
 ### Run the tests
 
@@ -128,10 +145,13 @@ mvn verify       # unit tests + Testcontainers integration tests (real PostgreSQ
 The key test is `booking-service/.../ConcurrentBookingIntegrationTest`:
 
 - 50 threads book **the same seat** at once → exactly **1** succeeds.
-- 48 threads × 2 seats race for a 64-seat coach → **no duplicate seat**, at most 64 sold, and the coach still fills (≥ 60).
+- 48 threads × 2 seats race for one coach (56 confirmed berths + 8 RAC berths) → **no duplicate seat**, never more than 56 sold, none from the RAC quota, and the coach still fills (≥ 52).
 - NDLS→KOTA and KOTA→BCT share one physical seat. Overlapping segments don't.
 - The same `Idempotency-Key` returns the same booking. Duplicate payment events are ignored.
 - A raw SQL insert of an overlapping allocation is rejected by the `EXCLUDE` constraint.
+- A full coach goes CNF → RAC → WL; one cancellation promotes RAC 1 to the freed berth and WL 1 to the freed half-berth.
+
+`auth-service/.../AuthSecurityIntegrationTest` verifies tokens against the live JWKS, fires 8 parallel wrong passwords (exactly one `ACCOUNT_LOCKED`, the right password then gets `423`) and proves the audit table rejects `DELETE`. `common/.../JwtTokenProviderTest` covers key rotation, rate-limited JWKS refetching and the RS256→HS256 algorithm-confusion attack.
 
 ### Load test
 
@@ -158,7 +178,7 @@ curl "$GW/api/trains/search?from=NDLS&to=BCT&date=2026-12-20"
 curl "$GW/api/availability/runs/1?from=KOTA&to=BRC&seatMap=true"
 curl -N "$GW/api/availability/runs/1/stream?from=NDLS&to=BCT"        # live SSE
 
-# hold seats (auto-allocated, or pass "seats":["B1-11","B1-12"])
+# hold seats (auto-allocated, or pass "seats":["B1-11","B1-12"]); "allowWaitlist":true books RAC/WL when full
 curl -X POST $GW/api/bookings -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: $(uuidgen)" \
   -H 'Content-Type: application/json' -d '{"trainRunId":1,"fromStation":"NDLS","toStation":"BCT",
   "coachType":"AC3","passengers":[{"name":"Asha","age":31,"gender":"F"}]}'
@@ -173,7 +193,7 @@ curl $GW/api/notifications -H "Authorization: Bearer $TOKEN"
 
 | Area | Endpoints |
 |---|---|
-| Auth | `POST /api/auth/{register,login,refresh,logout}` · `GET /api/auth/me` · admin: `GET /api/auth/admin/users`, `POST …/{id}/disable` |
+| Auth | `POST /api/auth/{register,login,refresh,logout}` · `GET /api/auth/me` · `GET /.well-known/jwks.json` · admin: `GET /api/auth/admin/users`, `POST …/users/{id}/{disable,unlock}`, `GET /api/auth/admin/audit?email&userId&event` |
 | Trains | `GET /api/trains/search` · `GET /api/trains/runs/{id}` · `GET /api/trains/{no}/runs/{date}` · `GET /api/stations?q=` · admin: `POST /api/trains`, `POST /api/trains/{id}/runs`, `PATCH /api/trains/runs/{id}/status` |
 | Availability | `GET /api/availability/runs/{id}?from&to&seatMap` · `GET …/stream` (SSE) |
 | Bookings | `POST /api/bookings` · `GET /api/bookings` · `GET /api/bookings/{id}` · `GET /api/bookings/pnr/{pnr}` · `POST /api/bookings/{id}/cancel` · admin: `GET /api/admin/bookings` |
@@ -181,15 +201,17 @@ curl $GW/api/notifications -H "Authorization: Bearer $TOKEN"
 | Notifications | `GET /api/notifications` · `GET /api/notifications/unread-count` · `POST /api/notifications/{id}/read` |
 | Analytics (admin) | `GET /api/admin/analytics/{summary,daily,top-routes,trains,classes}?days=` |
 
-Errors share one shape everywhere: `{timestamp, status, code, message, path, fieldErrors}`, for example `409 SEAT_UNAVAILABLE`, `429 TOO_MANY_HOLDS` or `503 TRAIN_SERVICE_UNAVAILABLE`.
+Availability per class reports `status` as the next passenger would get it: `AVAILABLE-n`, `RAC-n`, `WL-n` or `REGRET`. Each passenger carries `bookingStatus` (at booking, e.g. `WL/7`) and `currentStatus` (now, e.g. `RAC 2 (B3-7A)` or `CNF B3-12`).
+
+Errors share one shape everywhere: `{timestamp, status, code, message, path, fieldErrors}`, for example `409 SEAT_UNAVAILABLE`, `409 REGRET`, `423 ACCOUNT_LOCKED`, `429 TOO_MANY_HOLDS` or `503 TRAIN_SERVICE_UNAVAILABLE`.
 
 ---
 
 ## Deploying
 
-**Kubernetes (kind/minikube).** Run `make build && docker compose build`, load the images into the cluster, then `kubectl apply -k infra/k8s/overlays/local`.
+**Kubernetes (kind/minikube).** Run `make build && docker compose build`, load the images into the cluster, then `make k8s-local` (it generates the auth-service signing key into a Secret that only auth-service mounts). Clusters with kube-prometheus-stack can add the `infra/k8s/components/monitoring` component: ServiceMonitor, PrometheusRule (generated from `infra/docker/alerts.yml` by `scripts/gen-prometheus-rule.py`) and the Grafana dashboard.
 
-**AWS.** `infra/terraform` provisions a 3-AZ VPC, EKS, Multi-AZ RDS PostgreSQL, ElastiCache Redis with failover, a 3-broker MSK cluster, ECR repositories and a Secrets Manager entry. `infra/k8s/overlays/aws` swaps in the managed endpoints, the ALB ingress (1 h idle timeout for SSE) and External Secrets. `.github/workflows/ci.yml` runs build + Testcontainers tests, then pushes images per commit (GitHub OIDC → ECR) and does an approval-gated rollout.
+**AWS.** `infra/terraform` provisions a 3-AZ VPC, EKS, Multi-AZ RDS PostgreSQL, ElastiCache Redis with failover, a 3-broker MSK cluster, ECR repositories, Secrets Manager entries and the RS256 signing key (`tls_private_key`, in its own secret). `infra/k8s/overlays/aws` swaps in the managed endpoints, the ALB ingress (1 h idle timeout for SSE) and External Secrets. `.github/workflows/ci.yml` runs build + Testcontainers tests, then pushes images per commit (GitHub OIDC → ECR) and does an approval-gated rollout.
 
 ```bash
 cd infra/terraform && terraform init && terraform apply
@@ -206,8 +228,10 @@ kubectl apply -k ../k8s/overlays/aws
 common/                 shared events, JWT, error model, transactional outbox, idempotent consumer (auto-configured)
 api-gateway/            Spring Cloud Gateway (reactive)
 auth-service/  train-service/  booking-service/  payment-service/  notification-service/  analytics-service/
+web-app/                passenger app (React + Vite + TypeScript, served by nginx)
 admin-dashboard/        static admin UI (no build step)
-infra/docker/           compose support files      infra/k8s/   Kustomize base + local/aws overlays
+infra/docker/           compose support files, Prometheus alerts, Grafana provisioning + dashboard
+infra/k8s/              Kustomize base + local/aws overlays + optional monitoring component
 infra/terraform/        AWS infrastructure          load-tests/  k6      scripts/  e2e smoke test
 docs/                   ARCHITECTURE.md, INTERVIEW_GUIDE.md
 ```

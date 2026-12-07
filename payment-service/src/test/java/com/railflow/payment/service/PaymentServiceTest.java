@@ -145,4 +145,26 @@ class PaymentServiceTest {
         service.onBookingEvent(bookingEvent(BookingEventType.BOOKING_EXPIRED, BigDecimal.ZERO));
         assertThat(payment.getStatus()).isEqualTo(PaymentStatus.CREATED);
     }
+
+    @Test
+    void waitlistDropThenCancellationAccumulatePartialRefundsWithoutOverRefunding() {
+        payment.setStatus(PaymentStatus.SUCCEEDED);
+        payment.setProviderPaymentId("pay_9");
+
+        service.onBookingEvent(bookingEvent(BookingEventType.WAITLIST_DROPPED, new BigDecimal("1000.00")));
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.PARTIALLY_REFUNDED);
+        assertThat(payment.getRefundedAmount()).isEqualByComparingTo("1000.00");
+
+        // second refund is capped at what is left (2000 - 1000), never more
+        service.onBookingEvent(bookingEvent(BookingEventType.BOOKING_CANCELLED, new BigDecimal("1500.00")));
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.REFUNDED);
+        assertThat(payment.getRefundedAmount()).isEqualByComparingTo("2000.00");
+        assertThat(payment.getRefundCount()).isEqualTo(2);
+
+        ArgumentCaptor<PaymentEvent> evt = ArgumentCaptor.forClass(PaymentEvent.class);
+        verify(outbox, times(2)).enqueue(anyString(), anyString(), eq("REFUND_COMPLETED"), evt.capture());
+        assertThat(evt.getAllValues()).extracting(PaymentEvent::amount)
+                .usingElementComparator(BigDecimal::compareTo)
+                .containsExactly(new BigDecimal("1000.00"), new BigDecimal("1000.00"));
+    }
 }

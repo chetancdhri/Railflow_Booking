@@ -36,6 +36,13 @@ public class User {
     @Column(nullable = false)
     private boolean enabled = true;
 
+    /** Maintained atomically by LoginAttemptService, never written through JPA. */
+    @Column(name = "failed_attempts", insertable = false, updatable = false)
+    private int failedAttempts;
+
+    @Column(name = "locked_until", insertable = false, updatable = false)
+    private Instant lockedUntil;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt = Instant.now();
 

@@ -14,3 +14,9 @@ spec:
           - path: /
             pathType: Prefix
             backend: { service: { name: api-gateway, port: { number: 8080 } } }
+    - host: railflow.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: web-app, port: { number: 80 } } }

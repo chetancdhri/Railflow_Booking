@@ -4,6 +4,9 @@ import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -24,15 +27,40 @@ public class OutboxPublisher {
     private final KafkaTemplate<String, String> kafka;
     private final TransactionTemplate tx;
     private final int batchSize;
+    private final TraceCarrier traces;
+    private final AtomicLong pending = new AtomicLong();
+    private final AtomicLong oldestPendingSeconds = new AtomicLong();
 
-    public OutboxPublisher(JdbcTemplate jdbc, KafkaTemplate<String, String> kafka, TransactionTemplate tx, int batchSize) {
+    public OutboxPublisher(JdbcTemplate jdbc, KafkaTemplate<String, String> kafka, TransactionTemplate tx, int batchSize,
+                           TraceCarrier traces, MeterRegistry metrics) {
         this.jdbc = jdbc;
         this.kafka = kafka;
         this.tx = tx;
         this.batchSize = batchSize;
+        this.traces = traces;
+        if (metrics != null) {
+            // Relay lag: the alert fires when events stop flowing (Kafka down, relay stuck) long before users notice.
+            Gauge.builder("railflow.outbox.pending", pending, AtomicLong::get)
+                    .description("Outbox events not yet relayed to Kafka").register(metrics);
+            Gauge.builder("railflow.outbox.oldest.pending.seconds", oldestPendingSeconds, AtomicLong::get)
+                    .description("Age of the oldest unrelayed outbox event").baseUnit("seconds").register(metrics);
+        }
     }
 
-    private record Row(UUID id, String topic, String key, String payload) {
+    private record Row(UUID id, String topic, String key, String payload, String traceParent) {
+    }
+
+    @Scheduled(fixedDelayString = "${railflow.messaging.outbox.lag-sample-ms:10000}")
+    public void sampleLag() {
+        try {
+            jdbc.query("SELECT count(*) AS n, COALESCE(EXTRACT(EPOCH FROM now() - min(created_at)), 0) AS age "
+                    + "FROM outbox_events WHERE published_at IS NULL", rs -> {
+                pending.set(rs.getLong("n"));
+                oldestPendingSeconds.set(rs.getLong("age"));
+            });
+        } catch (Exception e) {
+            log.debug("Outbox lag sample failed: {}", e.getMessage());
+        }
     }
 
     @Scheduled(fixedDelayString = "${railflow.messaging.outbox.poll-interval-ms:500}")
@@ -49,15 +77,22 @@ public class OutboxPublisher {
 
     private int publishBatch() {
         List<Row> rows = jdbc.query(
-                "SELECT id, topic, event_key, payload FROM outbox_events WHERE published_at IS NULL "
+                "SELECT id, topic, event_key, payload, trace_parent FROM outbox_events WHERE published_at IS NULL "
                         + "ORDER BY created_at LIMIT ? FOR UPDATE SKIP LOCKED",
                 (rs, i) -> new Row(rs.getObject("id", UUID.class), rs.getString("topic"),
-                        rs.getString("event_key"), rs.getString("payload")),
+                        rs.getString("event_key"), rs.getString("payload"), rs.getString("trace_parent")),
                 batchSize);
         int count = 0;
         for (Row row : rows) {
             try {
-                kafka.send(row.topic(), row.key(), row.payload()).get(10, TimeUnit.SECONDS);
+                // Re-enter the originating trace; KafkaTemplate's observation then injects the headers.
+                traces.continueTrace(row.traceParent(), "outbox relay " + row.topic(), () -> {
+                    try {
+                        return kafka.send(row.topic(), row.key(), row.payload()).get(10, TimeUnit.SECONDS);
+                    } catch (Exception e) {
+                        throw new IllegalStateException(e);
+                    }
+                });
                 jdbc.update("UPDATE outbox_events SET published_at = now(), attempts = attempts + 1 WHERE id = ?", row.id());
                 count++;
             } catch (Exception e) {

@@ -51,6 +51,12 @@ public class Payment {
     @Column(name = "refunded_amount", nullable = false, precision = 12, scale = 2)
     private BigDecimal refundedAmount = BigDecimal.ZERO;
 
+    @Column(name = "last_refund_amount", precision = 12, scale = 2)
+    private BigDecimal lastRefundAmount;
+
+    @Column(name = "refund_count", nullable = false)
+    private int refundCount;
+
     @Column(name = "refund_reference", length = 64)
     private String refundReference;
 

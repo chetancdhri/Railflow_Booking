@@ -1,5 +1,9 @@
 package com.railflow.auth.service;
 
+import com.railflow.auth.audit.AuditEvent;
+import com.railflow.auth.audit.AuditService;
+import com.railflow.auth.audit.ClientInfo;
+import com.railflow.auth.config.AuthProperties;
 import com.railflow.auth.domain.RefreshToken;
 import com.railflow.auth.domain.Role;
 import com.railflow.auth.domain.User;
@@ -41,9 +45,12 @@ public class AuthService {
     private final JwtTokenProvider jwt;
     private final JwtProperties jwtProperties;
     private final Clock clock;
+    private final LoginAttemptService attempts;
+    private final AuditService audit;
+    private final AuthProperties authProperties;
 
     @Transactional
-    public TokenResponse register(RegisterRequest req) {
+    public TokenResponse register(RegisterRequest req, ClientInfo client) {
         String email = req.email().toLowerCase().trim();
         if (users.existsByEmail(email)) {
             throw ApiException.conflict("EMAIL_TAKEN", "An account with this email already exists");
@@ -51,23 +58,56 @@ public class AuthService {
         User user = users.save(User.create(email, passwordEncoder.encode(req.password()), req.fullName(),
                 req.phone(), Role.USER));
         log.info("Registered user {}", user.getId());
+        audit.record(AuditEvent.REGISTERED, user.getId(), email, client, null);
         return issueTokens(user, UUID.randomUUID());
     }
 
-    @Transactional
-    public TokenResponse login(LoginRequest req) {
-        User user = users.findByEmail(req.email().toLowerCase().trim()).orElse(null);
+    /**
+     * Password login with brute-force lockout: {@code maxFailedLogins} consecutive failures lock the account for
+     * {@code lockoutDuration}. BCrypt always runs (even for unknown or locked accounts) so response timing does
+     * not reveal which case applied. The failure counter and audit row commit even though we throw.
+     */
+    @Transactional(noRollbackFor = ApiException.class)
+    public TokenResponse login(LoginRequest req, ClientInfo client) {
+        String email = req.email().toLowerCase().trim();
+        Instant now = clock.instant();
+        User user = users.findByEmail(email).orElse(null);
         String hash = user != null ? user.getPasswordHash() : DUMMY_HASH;
         boolean matches = passwordEncoder.matches(req.password(), hash);
-        if (user == null || !matches || !user.isEnabled()) {
+
+        if (user != null && user.getLockedUntil() != null && user.getLockedUntil().isAfter(now)) {
+            audit.record(AuditEvent.LOGIN_BLOCKED_LOCKED, user.getId(), email, client, null);
+            throw new ApiException(HttpStatus.LOCKED, "ACCOUNT_LOCKED",
+                    "Too many failed attempts. Try again after " + user.getLockedUntil());
+        }
+        if (user == null || !matches) {
+            if (user != null) {
+                boolean locked = attempts.recordFailure(user.getId(), authProperties.maxFailedLogins(),
+                        now.plus(authProperties.lockoutDuration()));
+                audit.record(AuditEvent.LOGIN_FAILED, user.getId(), email, client, "bad password");
+                if (locked) {
+                    audit.record(AuditEvent.ACCOUNT_LOCKED, user.getId(), email, client,
+                            "locked for " + authProperties.lockoutDuration());
+                }
+            } else {
+                audit.record(AuditEvent.LOGIN_FAILED, null, email, client, "unknown email");
+            }
             throw new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS", "Invalid email or password");
         }
+        if (!user.isEnabled()) {
+            audit.record(AuditEvent.LOGIN_BLOCKED_DISABLED, user.getId(), email, client, null);
+            throw new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS", "Invalid email or password");
+        }
+        if (user.getFailedAttempts() > 0 || user.getLockedUntil() != null) {
+            attempts.reset(user.getId());
+        }
+        audit.record(AuditEvent.LOGIN_SUCCEEDED, user.getId(), email, client, null);
         return issueTokens(user, UUID.randomUUID());
     }
 
     /** Refresh-token rotation with reuse detection. */
     @Transactional(noRollbackFor = ApiException.class)
-    public TokenResponse refresh(RefreshRequest req) {
+    public TokenResponse refresh(RefreshRequest req, ClientInfo client) {
         Instant now = clock.instant();
         RefreshToken token = refreshTokens.findByTokenHash(sha256(req.refreshToken()))
                 .orElseThrow(() -> invalidRefresh());
@@ -75,6 +115,8 @@ public class AuthService {
             // A rotated token was presented again: assume theft and kill the whole session family.
             int revoked = refreshTokens.revokeFamily(token.getFamilyId());
             log.warn("Refresh token reuse detected for user {} - revoked {} tokens", token.getUserId(), revoked);
+            audit.record(AuditEvent.REFRESH_TOKEN_REUSED, token.getUserId(), null, client,
+                    "family " + token.getFamilyId() + " revoked (" + revoked + " tokens)");
             throw invalidRefresh();
         }
         if (!token.isActive(now)) {
@@ -82,13 +124,16 @@ public class AuthService {
         }
         token.setRevoked(true);
         User user = users.findById(token.getUserId()).filter(User::isEnabled).orElseThrow(this::invalidRefresh);
+        audit.record(AuditEvent.TOKEN_REFRESHED, user.getId(), user.getEmail(), client, null);
         return issueTokens(user, token.getFamilyId());
     }
 
     @Transactional
-    public void logout(RefreshRequest req) {
-        refreshTokens.findByTokenHash(sha256(req.refreshToken()))
-                .ifPresent(t -> refreshTokens.revokeFamily(t.getFamilyId()));
+    public void logout(RefreshRequest req, ClientInfo client) {
+        refreshTokens.findByTokenHash(sha256(req.refreshToken())).ifPresent(t -> {
+            refreshTokens.revokeFamily(t.getFamilyId());
+            audit.record(AuditEvent.LOGGED_OUT, t.getUserId(), null, client, null);
+        });
     }
 
     @Transactional(readOnly = true)
@@ -119,7 +164,7 @@ public class AuthService {
 
     public static UserResponse toResponse(User u) {
         return new UserResponse(u.getId(), u.getEmail(), u.getFullName(), u.getPhone(), u.getRole().name(),
-                u.getCreatedAt());
+                u.getCreatedAt(), u.isEnabled(), u.getLockedUntil());
     }
 
     private ApiException invalidRefresh() {

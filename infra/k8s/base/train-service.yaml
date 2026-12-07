@@ -61,7 +61,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: train-service
-  labels: { app: train-service }
+  labels: { app: train-service, part-of: railflow }
 spec:
   selector: { app: train-service }
   ports: [{ name: http, port: 8082, targetPort: http }]

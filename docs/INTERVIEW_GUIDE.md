@@ -7,7 +7,10 @@
 - Modelled **segment-level seat inventory** (per route leg), so one seat can be resold on non-overlapping legs. I also fixed a contention thundering-herd by randomising best-fit allocation, which raised fill under contention from 42/64 to ≥ 60/64 seats.
 - Implemented a **choreographed saga** with a transactional outbox and idempotent consumers, covering payment confirmation, hold expiry, cancellation refunds, compensating refunds and mass refunds on train cancellation.
 - Integrated payments through a **ports-and-adapters gateway** (Razorpay + sandbox) with HMAC-verified callbacks and webhooks. Added rotating refresh tokens with reuse detection, edge rate limiting and circuit breakers.
-- Delivered **real-time seat maps over SSE**, fanned out across replicas via Redis Pub/Sub, plus an admin analytics dashboard backed by a CQRS read model.
+- Delivered **real-time seat maps over SSE**, fanned out across replicas via Redis Pub/Sub, a React + TypeScript passenger app, and an admin analytics dashboard backed by a CQRS read model.
+- Built **RAC and waitlist with automatic promotion**: a FIFO queue per run and class, promotions serialised per queue with PostgreSQL advisory locks, RAC modelled as half-berths on the existing lock and constraint layers, and partial refunds when waitlisted passengers are dropped at charting.
+- Hardened auth with **RS256 + JWKS** (only auth-service can mint tokens; rotation by `kid`, rate-limited refetch, algorithm pinning), **race-free brute-force lockout** and an **append-only audit log**.
+- Added **end-to-end distributed tracing across Kafka** by persisting the W3C trace context in the outbox, so one booking click shows as a single trace across 5 services in Jaeger. Shipped a Grafana dashboard and 13 Prometheus alerts (outbox lag, refresh-token reuse, brute force, SLO breaches).
 
 ## 2-minute walkthrough
 
@@ -53,10 +56,29 @@ Updates flow one way (server to client), SSE works over plain HTTP through proxi
 **Security of JWT refresh?**
 Refresh tokens are opaque, stored hashed, rotated on use, and grouped into families. Reusing a rotated token means it was stolen, so the whole family is revoked. Access tokens last 15 minutes and are validated locally at every hop.
 
+**How does the waitlist work, and what stops two promotions from giving away the same berth?**
+Queued passengers get a global sequence number at payment time, so the queue is FIFO. Promotion for a (run, class) runs under `pg_advisory_xact_lock`, so only one promoter per queue runs at a time on any replica, while other trains are unaffected. Each candidate berth is still claimed in Redis (someone may be checking out on it) and the allocation insert still goes through the `EXCLUDE` constraint. Three layers again: queue serialisation, hold check, DB guarantee.
+
+**Why model RAC as half-berths?**
+`B3-7A` and `B3-7B` are just two more seat ids. Locks, the exclusion constraint, the seat map and availability all work unchanged. A RAC passenger promoted to a full berth simply releases their half-berth, which the next WL passenger takes in the same transaction.
+
+**Why RS256 instead of HS256?**
+With a shared HMAC secret, every service that can verify a token can also forge one, so one compromised pod means a forged admin token. With RS256 only auth-service has the private key; the others download the public key from JWKS. Rotation is a new key with a new `kid`; verifiers re-fetch on an unknown `kid`, rate-limited so attackers cannot use random `kid`s to DoS auth-service.
+
+**Isn't a failed-login counter racy?**
+Through JPA it is: 8 parallel guesses read the same version, and optimistic locking either loses increments or fails requests. It's one atomic `UPDATE … SET failed_attempts = CASE … RETURNING`, which locks the row for microseconds. The integration test fires 8 guesses in parallel and expects exactly one `ACCOUNT_LOCKED` event.
+
+**How do you trace through Kafka when the outbox publishes later on another thread?**
+The trace context would be lost at the outbox. I store the `traceparent` in the outbox row and the relay opens a span from it before sending; Kafka instrumentation propagates it through headers to every consumer.
+
+**Which alert would you page on first?**
+Outbox lag. If the oldest unrelayed event is older than a minute, payments are succeeding but bookings aren't confirming, long before users complain. The second is refresh-token reuse, which means a token was stolen.
+
 ## Demo script (5 minutes)
 
-1. `make up`, then open the dashboard at :3000 and Mailpit at :8025.
-2. Run `make smoke` and narrate each step as it prints.
-3. In the dashboard, watch the live seat map for the run while you book from a terminal: seats turn orange (held), then grey (booked).
-4. Cancel the run from Train operations, then show the refunds and emails arriving.
-5. Show `ConcurrentBookingIntegrationTest`, and point at `acquire_seat_locks.lua` and the `EXCLUDE` constraint.
+1. `make up`, then open the passenger app at :3001, the admin dashboard at :3000, Mailpit at :8025 and Jaeger at :16686.
+2. Book in the passenger app in one browser window while another shows the same seat map: the seats turn orange (held) then grey (booked) live.
+3. Run `make smoke` and narrate: lockout + audit, the forged admin token rejected, then a small train filling up into RAC and WL, and one cancellation promoting both queues.
+4. Open the slowest `POST /api/bookings` trace in Jaeger and follow it from the gateway through Kafka to the email.
+5. Cancel the run from Train operations, then show the refunds and emails arriving.
+6. Show `ConcurrentBookingIntegrationTest`, and point at `acquire_seat_locks.lua` and the `EXCLUDE` constraint.

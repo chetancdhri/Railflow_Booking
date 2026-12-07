@@ -21,6 +21,11 @@ jobs:
         with: { distribution: temurin, java-version: "21", cache: maven }
       # Unit tests + Testcontainers integration tests (PostgreSQL & Redis via Docker on the runner)
       - run: mvn -B verify
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: web-app/package-lock.json }
+      - name: Web app typecheck + build
+        working-directory: web-app
+        run: npm ci && npm run build
       - uses: actions/upload-artifact@v4
         with:
           name: jars
@@ -54,9 +59,30 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.service }}
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
 
+  web-image:
+    if: github.ref == 'refs/heads/main'
+    needs: build-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: web-app
+          push: true
+          tags: ${{ steps.ecr.outputs.registry }}/railflow/web-app:${{ github.sha }}
+          cache-from: type=gha,scope=web-app
+          cache-to: type=gha,mode=max,scope=web-app
+
   deploy:
     if: github.ref == 'refs/heads/main'
-    needs: images
+    needs: [images, web-image]
     runs-on: ubuntu-latest
     environment: production   # manual approval gate
     steps:
@@ -70,10 +96,10 @@ jobs:
         working-directory: infra/k8s/overlays/aws
         run: |
           REGISTRY=$(aws sts get-caller-identity --query Account --output text).dkr.ecr.$AWS_REGION.amazonaws.com
-          for s in api-gateway auth-service train-service booking-service payment-service notification-service analytics-service; do
+          for s in api-gateway auth-service train-service booking-service payment-service notification-service analytics-service web-app; do
             kustomize edit set image railflow/$s=$REGISTRY/railflow/$s:${{ github.sha }}
           done
           kubectl apply -k .
-          for s in api-gateway auth-service train-service booking-service payment-service notification-service analytics-service; do
+          for s in api-gateway auth-service train-service booking-service payment-service notification-service analytics-service web-app; do
             kubectl -n railflow rollout status deploy/$s --timeout=300s
           done

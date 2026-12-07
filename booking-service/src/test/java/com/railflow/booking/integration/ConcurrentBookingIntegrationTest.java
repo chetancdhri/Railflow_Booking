@@ -1,6 +1,7 @@
 package com.railflow.booking.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.when;
 
@@ -14,6 +15,7 @@ import com.railflow.booking.repository.SeatAllocationRepository;
 import com.railflow.booking.service.BookingConfirmationService;
 import com.railflow.booking.service.BookingConfirmationService.Outcome;
 import com.railflow.booking.service.BookingService;
+import com.railflow.booking.service.SeatLayout;
 import com.railflow.common.event.PaymentEvent;
 import com.railflow.common.event.PaymentEventType;
 import com.railflow.common.security.AuthUser;
@@ -64,12 +66,14 @@ class ConcurrentBookingIntegrationTest {
     @Autowired BookingRepository bookings;
     @Autowired SeatAllocationRepository allocations;
     @Autowired JdbcTemplate jdbc;
+    @Autowired org.springframework.data.redis.core.StringRedisTemplate redisTemplate;
 
     private static final long RUN = 42L;
 
     @BeforeEach
     void setUp() {
-        jdbc.execute("TRUNCATE seat_allocations, booking_passengers, bookings, outbox_events, processed_events CASCADE");
+        jdbc.execute("TRUNCATE waitlist_entries, seat_allocations, booking_passengers, bookings, outbox_events, processed_events CASCADE");
+        redisTemplate.getConnectionFactory().getConnection().serverCommands().flushAll();   // no holds leak between tests
         // Route NDLS(0) - KOTA(1) - BRC(2) - BCT(3); one AC3 coach of 64 seats
         when(trainClient.journey(eq(RUN), anyString(), anyString())).thenAnswer(inv -> {
             List<String> stations = List.of("NDLS", "KOTA", "BRC", "BCT");
@@ -88,11 +92,23 @@ class ConcurrentBookingIntegrationTest {
     }
 
     private static CreateBookingRequest request(String from, String to, int pax, List<String> seats) {
+        return request(from, to, pax, seats, false);
+    }
+
+    private static CreateBookingRequest request(String from, String to, int pax, List<String> seats, boolean waitlist) {
         List<PassengerRequest> p = new ArrayList<>();
         for (int i = 0; i < pax; i++) {
             p.add(new PassengerRequest("P" + i, 30, "M"));
         }
-        return new CreateBookingRequest(RUN, from, to, "AC3", p, seats);
+        return new CreateBookingRequest(RUN, from, to, "AC3", p, seats, waitlist);
+    }
+
+    private BookingResponse bookAndPay(AuthUser u, int pax, boolean waitlist) {
+        BookingResponse r = bookingService.create(u, request("NDLS", "BCT", pax, null, waitlist), UUID.randomUUID().toString());
+        assertThat(confirmationService.onPaymentSucceeded(new PaymentEvent(UUID.randomUUID().toString(),
+                PaymentEventType.PAYMENT_SUCCEEDED, UUID.randomUUID(), r.id(), null, null, r.totalAmount(), "MOCK",
+                "pay_" + r.pnr(), null, Instant.now()))).isEqualTo(Outcome.CONFIRMED);
+        return bookingService.get(u, r.id());
     }
 
     @Test
@@ -105,7 +121,7 @@ class ConcurrentBookingIntegrationTest {
             results.add(pool.submit(() -> {
                 start.await();
                 try {
-                    bookingService.create(user(), request("NDLS", "BCT", 1, List.of("B1-7")), UUID.randomUUID().toString());
+                    bookingService.create(user(), request("NDLS", "BCT", 1, List.of("B1-2")), UUID.randomUUID().toString());
                     return true;
                 } catch (ApiException e) {
                     return false;
@@ -123,7 +139,7 @@ class ConcurrentBookingIntegrationTest {
 
     @Test
     void autoAllocationNeverOversellsUnderContention() throws Exception {
-        int threads = 48;                      // 48 x 2 seats = 96 requested for 64 seats
+        int threads = 48;                      // 48 x 2 seats = 96 requested for 56 CNF berths (8 side-lowers are RAC quota)
         ExecutorService pool = Executors.newFixedThreadPool(16);
         CountDownLatch start = new CountDownLatch(1);
         List<Future<BookingResponse>> results = new ArrayList<>();
@@ -147,8 +163,10 @@ class ConcurrentBookingIntegrationTest {
         }
         pool.shutdown();
         assertThat(allSeats).doesNotHaveDuplicates();
-        assertThat(allSeats.size()).isLessThanOrEqualTo(64);
-        assertThat(allSeats.size()).isGreaterThanOrEqualTo(60);   // contention retries still fill the coach
+        assertThat(allSeats.size()).isLessThanOrEqualTo(56);
+        assertThat(allSeats.size()).isGreaterThanOrEqualTo(52);   // contention retries still fill the coach
+        assertThat(allSeats).noneMatch(s -> SeatLayout.racBerths("AC3",
+                List.of(new JourneyInfo.CoachInfo("B1", "AC3", 64))).contains(s));
     }
 
     @Test
@@ -192,5 +210,49 @@ class ConcurrentBookingIntegrationTest {
                         "INSERT INTO seat_allocations (train_run_id, seat, from_idx, to_idx, booking_id) VALUES (?,?,?,?,?)",
                         RUN, "B1-9", 1, 2, created.id()))
                 .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void fullTrainGoesRacThenWaitlistAndCancellationPromotesTheQueue() {
+        AuthUser first = user();
+        BookingResponse cancellable = bookAndPay(first, 1, false);
+        for (int i = 0; i < 11; i++) {
+            bookAndPay(user(), 5, false);                               // 1 + 55 = all 56 CNF berths
+        }
+        assertThatThrownBy(() -> bookingService.create(user(), request("NDLS", "BCT", 1, null, false),
+                UUID.randomUUID().toString())).isInstanceOf(ApiException.class);   // no waitlist opt-in -> 409
+
+        AuthUser racUser = user();
+        BookingResponse rac = bookAndPay(racUser, 2, true);
+        assertThat(rac.passengers()).allMatch(p -> p.status().equals("RAC") && p.seat().matches("B1-\\d+[AB]"));
+        assertThat(rac.passengers().get(0).currentStatus()).startsWith("RAC 1");
+        assertThat(rac.passengers().get(0).bookingStatus()).isEqualTo("RAC/1");
+        for (int i = 0; i < 2; i++) {
+            bookAndPay(user(), 6, true);                                // 2 + 12 = 14 of 16 RAC slots
+        }
+        bookAndPay(user(), 2, true);                                    // RAC full
+
+        AuthUser wlUser = user();
+        BookingResponse wl = bookAndPay(wlUser, 1, true);
+        assertThat(wl.passengers().get(0).status()).isEqualTo("WL");
+        assertThat(wl.passengers().get(0).seat()).isNull();
+        assertThat(wl.passengers().get(0).currentStatus()).isEqualTo("WL 1");
+
+        // A confirmed passenger cancels: RAC 1 gets the berth, WL 1 gets the freed half-berth.
+        bookingService.cancel(first, cancellable.id());
+
+        BookingResponse racAfter = bookingService.get(racUser, rac.id());
+        assertThat(racAfter.passengers().get(0).status()).isEqualTo("CNF");
+        assertThat(racAfter.passengers().get(0).seat()).isEqualTo(cancellable.passengers().get(0).seat());
+        assertThat(racAfter.passengers().get(1).status()).isEqualTo("RAC");
+        assertThat(racAfter.passengers().get(1).currentStatus()).startsWith("RAC 1");
+
+        BookingResponse wlAfter = bookingService.get(wlUser, wl.id());
+        assertThat(wlAfter.passengers().get(0).status()).isEqualTo("RAC");
+        assertThat(wlAfter.passengers().get(0).seat()).isEqualTo(rac.passengers().get(0).seat());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM waitlist_entries WHERE active AND kind = 'WL'", Long.class))
+                .isZero();
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM outbox_events WHERE event_type = 'WAITLIST_PROMOTED'", Long.class)).isEqualTo(2);
     }
 }

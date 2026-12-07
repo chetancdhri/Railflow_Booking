@@ -21,6 +21,7 @@ public final class PublicRoutes {
             new Rule(HttpMethod.GET, "/api/stations"),
             new Rule(HttpMethod.GET, "/api/availability/**"),
             new Rule(HttpMethod.POST, "/api/payments/webhook"),
+            new Rule(HttpMethod.GET, "/.well-known/jwks.json"),
             new Rule(HttpMethod.GET, "/actuator/health/**"),
             new Rule(HttpMethod.GET, "/actuator/health"),
             new Rule(HttpMethod.GET, "/fallback/**"),

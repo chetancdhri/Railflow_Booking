@@ -195,9 +195,21 @@ resource "aws_msk_configuration" "kafka" {
 }
 
 # ----------------------------------------------------------------------------- secrets (consumed by External Secrets Operator)
-resource "random_password" "jwt" {
-  length  = 64
-  special = false
+# RS256 signing key for auth-service. Lives in Terraform state, so the state backend must be encrypted (S3 + KMS)
+# and access-restricted. Rotate with `terraform apply -replace=tls_private_key.jwt`: the new key gets a new kid
+# and verifiers pick it up from the JWKS automatically.
+resource "tls_private_key" "jwt" {
+  algorithm = "RSA"
+  rsa_bits  = 3072
+}
+
+resource "aws_secretsmanager_secret" "jwt_signing" {
+  name = "railflow/${var.environment}/jwt-signing"
+}
+
+resource "aws_secretsmanager_secret_version" "jwt_signing" {
+  secret_id     = aws_secretsmanager_secret.jwt_signing.id
+  secret_string = jsonencode({ JWT_PRIVATE_KEY = tls_private_key.jwt.private_key_pem_pkcs8 })
 }
 
 resource "aws_secretsmanager_secret" "app" {
@@ -209,7 +221,6 @@ resource "aws_secretsmanager_secret_version" "app" {
   secret_string = jsonencode({
     DB_USER        = "railflow"
     DB_PASSWORD    = random_password.db.result
-    JWT_SECRET     = random_password.jwt.result
     ADMIN_EMAIL    = "admin@railflow.dev"
     ADMIN_PASSWORD = "set-me-in-secrets-manager"
     # RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET / RAZORPAY_WEBHOOK_SECRET / SMTP_USER / SMTP_PASSWORD

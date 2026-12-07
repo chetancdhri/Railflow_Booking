@@ -25,10 +25,18 @@ public final class BookingDtos {
                                        @NotBlank String coachType,
                                        @NotEmpty @Size(max = 6) List<@Valid PassengerRequest> passengers,
                                        /* optional explicit seat selection, e.g. ["B1-11","B1-12"] */
-                                       List<String> seats) {
+                                       List<String> seats,
+                                       /* when the class is full: book RAC/WL instead of failing (default true) */
+                                       Boolean allowWaitlist) {
+
+        public boolean waitlistAllowed() {
+            return allowWaitlist == null || allowWaitlist;
+        }
     }
 
-    public record PassengerResponse(String name, int age, String gender, String seat) {
+    /** status: CNF/RAC/WL/DROPPED; currentStatus e.g. "WL 3"; bookingStatus e.g. "WL/7" (status when booked). */
+    public record PassengerResponse(String name, int age, String gender, String seat, String status,
+                                    String currentStatus, String bookingStatus) {
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -41,8 +49,11 @@ public final class BookingDtos {
                                   Instant createdAt) {
     }
 
+    /**
+     * status is what a passenger would get right now: AVAILABLE-n, RAC-n, WL-n or REGRET (waitlist full).
+     */
     public record ClassAvailability(String coachType, BigDecimal fare, int totalSeats, int available, int held,
-                                    int booked) {
+                                    int booked, int racAvailable, long waitlisted, String status) {
     }
 
     public record SeatStatus(String seat, String status) {

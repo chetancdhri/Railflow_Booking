@@ -62,7 +62,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: booking-service
-  labels: { app: booking-service }
+  labels: { app: booking-service, part-of: railflow }
 spec:
   selector: { app: booking-service }
   ports: [{ name: http, port: 8083, targetPort: http }]

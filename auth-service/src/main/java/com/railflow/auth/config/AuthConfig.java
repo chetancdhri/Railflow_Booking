@@ -14,6 +14,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 
 @Slf4j
 @Configuration
+@org.springframework.boot.context.properties.EnableConfigurationProperties(AuthProperties.class)
 public class AuthConfig {
 
     @Bean

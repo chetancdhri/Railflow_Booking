@@ -61,7 +61,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: notification-service
-  labels: { app: notification-service }
+  labels: { app: notification-service, part-of: railflow }
 spec:
   selector: { app: notification-service }
   ports: [{ name: http, port: 8085, targetPort: http }]

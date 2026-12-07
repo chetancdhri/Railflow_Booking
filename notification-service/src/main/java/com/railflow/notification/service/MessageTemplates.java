@@ -37,6 +37,12 @@ public final class MessageTemplates {
                             + "A full refund of INR " + e.refundAmount() + " has been initiated.\n" + journey);
             case TRAIN_DELAYED -> new Message("Train delay alert | PNR " + e.pnr(),
                     "Train " + e.trainNumber() + " " + e.trainName() + " is " + e.reason() + ".\n" + journey);
+            case WAITLIST_PROMOTED -> new Message("Ticket status updated | PNR " + e.pnr(),
+                    "Good news - your waitlisted ticket moved up.\n" + journey + "\nCurrent status: " + e.seats()
+                            + (e.reason() != null ? "\n" + e.reason() : ""));
+            case WAITLIST_DROPPED -> new Message("Waitlisted passengers not confirmed | PNR " + e.pnr(),
+                    "The chart has been prepared and some passengers on PNR " + e.pnr() + " remained waitlisted.\n"
+                            + journey + "\nA refund of INR " + e.refundAmount() + " has been initiated.");
         });
     }
 

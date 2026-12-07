@@ -12,9 +12,11 @@ secretGenerator:
     literals:
       - DB_USER=railflow
       - DB_PASSWORD=railflow
-      - JWT_SECRET=local-k8s-secret-change-me-local-k8s-secret-change-me-0001
       - ADMIN_EMAIL=admin@railflow.dev
       - ADMIN_PASSWORD=Admin@12345
+  # `make k8s-keys` generates this file (git-ignored); only auth-service mounts it
+  - name: railflow-jwt-signing
+    files: [JWT_PRIVATE_KEY=jwt-private.pem]
 images:
   - { name: railflow/api-gateway, newTag: local }
   - { name: railflow/auth-service, newTag: local }
@@ -23,6 +25,7 @@ images:
   - { name: railflow/payment-service, newTag: local }
   - { name: railflow/notification-service, newTag: local }
   - { name: railflow/analytics-service, newTag: local }
+  - { name: railflow/web-app, newTag: local }
 patches:
   # small dev cluster: one replica each, no autoscaling floor
   - target: { kind: Deployment, labelSelector: "part-of=railflow" }

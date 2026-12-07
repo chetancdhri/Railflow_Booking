@@ -32,7 +32,14 @@ public class FactProjector {
             case BOOKING_CANCELLED -> "CANCELLED";
             case BOOKING_EXPIRED -> "EXPIRED";
             case BOOKING_FAILED -> "FAILED";
-            case TRAIN_DELAYED -> null;
+            case TRAIN_DELAYED, WAITLIST_PROMOTED -> null;
+            case WAITLIST_DROPPED -> {
+                // partial refund on a still-confirmed booking: accumulate, keep the status
+                jdbc.update("UPDATE booking_facts SET refund_amount = refund_amount + ?, updated_at = ? WHERE booking_id = ?",
+                        e.refundAmount() == null ? java.math.BigDecimal.ZERO : e.refundAmount(),
+                        Timestamp.from(e.occurredAt()), e.bookingId());
+                yield null;
+            }
         };
         if (status == null) {
             return;
@@ -52,7 +59,7 @@ public class FactProjector {
                 ON CONFLICT (booking_id) DO UPDATE SET
                     status = CASE WHEN EXCLUDED.status_rank >= booking_facts.status_rank THEN EXCLUDED.status ELSE booking_facts.status END,
                     status_rank = GREATEST(EXCLUDED.status_rank, booking_facts.status_rank),
-                    refund_amount = GREATEST(EXCLUDED.refund_amount, booking_facts.refund_amount),
+                    refund_amount = booking_facts.refund_amount + EXCLUDED.refund_amount,   -- events carry incremental refunds
                     created_at = LEAST(EXCLUDED.created_at, booking_facts.created_at),
                     confirmed_at = COALESCE(booking_facts.confirmed_at, EXCLUDED.confirmed_at),
                     cancelled_at = COALESCE(booking_facts.cancelled_at, EXCLUDED.cancelled_at),

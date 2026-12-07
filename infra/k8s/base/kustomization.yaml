@@ -13,3 +13,4 @@ resources:
   - payment-service.yaml
   - notification-service.yaml
   - analytics-service.yaml
+  - web-app.yaml

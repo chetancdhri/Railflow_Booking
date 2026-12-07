@@ -11,7 +11,9 @@ public record BookingProperties(
         int maxActiveHoldsPerUser,
         int allocationAttempts,
         Duration minTimeBeforeDeparture,
-        String trainServiceUrl) {
+        String trainServiceUrl,
+        int maxWaitlist,
+        Duration chartLeadTime) {
 
     public BookingProperties {
         holdTtl = holdTtl != null ? holdTtl : Duration.ofMinutes(10);
@@ -21,5 +23,7 @@ public record BookingProperties(
         allocationAttempts = allocationAttempts > 0 ? allocationAttempts : 5;
         minTimeBeforeDeparture = minTimeBeforeDeparture != null ? minTimeBeforeDeparture : Duration.ofMinutes(30);
         trainServiceUrl = trainServiceUrl != null ? trainServiceUrl : "http://localhost:8082";
+        maxWaitlist = maxWaitlist > 0 ? maxWaitlist : 100;
+        chartLeadTime = chartLeadTime != null ? chartLeadTime : Duration.ofHours(4);
     }
 }

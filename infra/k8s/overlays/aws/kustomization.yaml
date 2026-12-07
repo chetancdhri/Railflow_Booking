@@ -4,6 +4,8 @@ namespace: railflow
 resources:
   - ../../base
   - external-secret.yaml
+components:
+  - ../../components/monitoring        # kube-prometheus-stack: ServiceMonitor, alerts, Grafana dashboard
 configMapGenerator:
   - name: railflow-config
     behavior: merge
@@ -15,6 +17,8 @@ configMapGenerator:
       - SMTP_HOST=email-smtp.ap-south-1.amazonaws.com
       - SMTP_PORT=587
       - RAILFLOW_KAFKA_REPLICAS=3
+      - TRACING_SAMPLING=0.1                         # head-sample 10% in production
+      - OTLP_ENDPOINT=http://otel-collector.observability:4318/v1/traces   # ADOT / OTel collector -> X-Ray or Tempo
 images:   # CI pins these to the commit SHA
   - { name: railflow/api-gateway, newName: ACCOUNT.dkr.ecr.ap-south-1.amazonaws.com/railflow/api-gateway, newTag: latest }
   - { name: railflow/auth-service, newName: ACCOUNT.dkr.ecr.ap-south-1.amazonaws.com/railflow/auth-service, newTag: latest }
@@ -23,6 +27,7 @@ images:   # CI pins these to the commit SHA
   - { name: railflow/payment-service, newName: ACCOUNT.dkr.ecr.ap-south-1.amazonaws.com/railflow/payment-service, newTag: latest }
   - { name: railflow/notification-service, newName: ACCOUNT.dkr.ecr.ap-south-1.amazonaws.com/railflow/notification-service, newTag: latest }
   - { name: railflow/analytics-service, newName: ACCOUNT.dkr.ecr.ap-south-1.amazonaws.com/railflow/analytics-service, newTag: latest }
+  - { name: railflow/web-app, newName: ACCOUNT.dkr.ecr.ap-south-1.amazonaws.com/railflow/web-app, newTag: latest }
 patches:
   # AWS Load Balancer Controller instead of nginx; long idle timeout for SSE
   - target: { kind: Ingress, name: railflow }

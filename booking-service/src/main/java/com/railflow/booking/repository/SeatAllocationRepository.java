@@ -17,4 +17,8 @@ public interface SeatAllocationRepository extends JpaRepository<SeatAllocation, 
     @Modifying
     @Query("update SeatAllocation a set a.active = false where a.bookingId = :bookingId and a.active = true")
     int release(UUID bookingId);
+
+    @Modifying
+    @Query("update SeatAllocation a set a.active = false where a.bookingId = :bookingId and a.seat = :seat and a.active = true")
+    int releaseSeat(UUID bookingId, String seat);
 }

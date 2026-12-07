@@ -103,8 +103,27 @@ public class Booking {
     @OrderBy("id ASC")
     private List<Passenger> passengers = new ArrayList<>();
 
+    /** Physical/virtual seats this booking occupies (CNF + RAC); waitlisted passengers have none. */
     public List<String> seats() {
-        return passengers.stream().map(Passenger::getSeat).toList();
+        return passengers.stream().map(Passenger::getSeat).filter(java.util.Objects::nonNull).toList();
+    }
+
+    /** Human-readable per-passenger status for events and notifications, e.g. "B1-12", "RAC B3-7A", "WL". */
+    public List<String> seatLabels() {
+        return passengers.stream().map(p -> switch (p.getStatus()) {
+            case CNF -> p.getSeat();
+            case RAC -> "RAC " + p.getSeat();
+            case WL -> "WL";
+            case DROPPED -> "DROPPED";
+        }).toList();
+    }
+
+    public boolean hasQueuedPassengers() {
+        return passengers.stream().anyMatch(p -> p.getStatus() == PassengerStatus.WL || p.getStatus() == PassengerStatus.RAC);
+    }
+
+    public java.math.BigDecimal farePerPassenger() {
+        return totalAmount.divide(java.math.BigDecimal.valueOf(passengers.size()), 2, java.math.RoundingMode.HALF_UP);
     }
 
     public void transitionTo(BookingStatus next, String reason, Instant at) {

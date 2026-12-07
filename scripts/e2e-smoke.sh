@@ -63,4 +63,70 @@ ADMIN=$(curl -sf -X POST "$GW/api/auth/login" -H 'Content-Type: application/json
 curl -s -o /dev/null -w "non-admin -> HTTP %{http_code}\n" "$GW/api/admin/analytics/summary" -H "Authorization: Bearer $TOKEN"
 curl -sf "$GW/api/admin/analytics/summary?days=7" -H "Authorization: Bearer $ADMIN" | jq .
 
+# ------------------------------------------------------------------------------------------ security hardening
+step "RS256 tokens verified against the public JWKS"
+curl -sf "$GW/.well-known/jwks.json" | jq -c '.keys[] | {kty, alg, kid: (.kid[0:12] + "…"), hasPrivatePart: has("d")}'
+echo "$TOKEN" | cut -d. -f1 | tr '_-' '/+' | base64 -d 2>/dev/null | jq -c . || true
+FORGED="$(echo "$TOKEN" | cut -d. -f1).$(printf '{"sub":"%s","iss":"railflow","roles":["USER","ADMIN"],"exp":9999999999}' "$(uuidgen 2>/dev/null || cat /proc/sys/kernel/random/uuid)" | base64 -w0 | tr '+/' '-_' | tr -d '=').$(echo "$TOKEN" | cut -d. -f3)"
+code=$(curl -s -o /dev/null -w "%{http_code}" "$GW/api/admin/analytics/summary" -H "Authorization: Bearer $FORGED")
+echo "self-promoted ADMIN token (payload swapped, signature reused) -> HTTP $code"; [[ "$code" == 401 ]]
+
+step "Brute-force lockout: 5 bad passwords lock the account, even the right password is refused"
+for i in 1 2 3 4 5; do
+  curl -s -o /dev/null -w "attempt $i -> HTTP %{http_code}\n" -X POST "$GW/api/auth/login" -H 'Content-Type: application/json' \
+    -d "{\"email\":\"$EMAIL\",\"password\":\"wrong-$i-x\"}"
+done
+code=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$GW/api/auth/login" -H 'Content-Type: application/json' -d "{\"email\":\"$EMAIL\",\"password\":\"Passw0rd!\"}")
+echo "correct password while locked -> HTTP $code"; [[ "$code" == 423 ]]
+VICTIM=$(curl -sf "$GW/api/auth/admin/audit?email=$EMAIL&size=20" -H "Authorization: Bearer $ADMIN")
+echo "$VICTIM" | jq -r '.[] | "  \(.at)  \(.event)  ip=\(.ip)"' | head -9
+UID_=$(echo "$VICTIM" | j '.[0].userId')
+curl -sf -X POST "$GW/api/auth/admin/users/$UID_/unlock" -H "Authorization: Bearer $ADMIN"
+TOKEN=$(curl -sf -X POST "$GW/api/auth/login" -H 'Content-Type: application/json' -d "{\"email\":\"$EMAIL\",\"password\":\"Passw0rd!\"}" | j .accessToken)
+echo "admin unlocked the account; login works again ✔"
+
+# ------------------------------------------------------------------------------------------------ waitlist & RAC
+step "Waitlist & RAC on a small test train (1 x AC2 coach of 12 berths: 10 confirmed + 2 RAC berths = 4 RAC slots)"
+TNO="9$(printf '%04d' $((RANDOM % 10000)))"
+TID=$(curl -sf -X POST "$GW/api/trains" -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' -d '{
+  "number":"'$TNO'","name":"Smoke Test Express","trainType":"EXPRESS","departureTime":"22:00",
+  "coaches":[{"coachCode":"A1","coachType":"AC2","seatCount":12}],
+  "stops":[{"stationCode":"NDLS","departureOffsetMin":0,"distanceKm":0},{"stationCode":"KOTA","arrivalOffsetMin":300,"distanceKm":465}]}' | j .id)
+WRUN=$(curl -sf -X POST "$GW/api/trains/$TID/runs" -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
+  -d "{\"fromDate\":\"$DATE\",\"toDate\":\"$DATE\"}" | j '.[0].runId')
+echo "train $TNO run $WRUN"
+
+book_and_pay() { # token pax allowWaitlist -> booking id
+  local pax="" i
+  for i in $(seq 1 "$2"); do pax+="{\"name\":\"P$i\",\"age\":$((20+i)),\"gender\":\"M\"},"; done
+  local b; b=$(curl -sf -X POST "$GW/api/bookings" -H "Authorization: Bearer $1" -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" \
+    -H 'Content-Type: application/json' -d "{\"trainRunId\":$WRUN,\"fromStation\":\"NDLS\",\"toStation\":\"KOTA\",\"coachType\":\"AC2\",\"passengers\":[${pax%,}],\"allowWaitlist\":$3}")
+  local id; id=$(echo "$b" | j .id)
+  for _ in $(seq 1 20); do
+    [[ "$(curl -s -X POST "$GW/api/payments/$id/simulate" -H "Authorization: Bearer $1" | j .status)" == SUCCEEDED ]] && break; sleep 1
+  done
+  wait_for "$GW/api/bookings/$id" .status CONFIRMED "$1" >/dev/null
+  echo "$id"
+}
+SOLO=$(book_and_pay "$TOKEN" 1 false); book_and_pay "$TOKEN" 5 false >/dev/null; book_and_pay "$TOKEN" 4 false >/dev/null
+echo "10/10 confirmed berths sold"
+curl -sf "$GW/api/availability/runs/$WRUN?from=NDLS&to=KOTA" | jq -c '.classes[] | {coachType, available, racAvailable, waitlisted, status}'
+code=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$GW/api/bookings" -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" \
+  -H 'Content-Type: application/json' -d "{\"trainRunId\":$WRUN,\"fromStation\":\"NDLS\",\"toStation\":\"KOTA\",\"coachType\":\"AC2\",\"passengers\":[{\"name\":\"X\",\"age\":30,\"gender\":\"F\"}],\"allowWaitlist\":false}")
+echo "full class without waitlist opt-in -> HTTP $code"; [[ "$code" == 409 ]]
+RAC=$(book_and_pay "$TOKEN" 4 true)
+WL=$(book_and_pay "$TOKEN" 1 true)
+curl -sf "$GW/api/bookings/$RAC" -H "Authorization: Bearer $TOKEN" | jq -c '{pnr, passengers: [.passengers[] | .currentStatus]}'
+curl -sf "$GW/api/bookings/$WL" -H "Authorization: Bearer $TOKEN" | jq -c '{pnr, passengers: [.passengers[] | .currentStatus]}'
+curl -sf "$GW/api/availability/runs/$WRUN?from=NDLS&to=KOTA" | jq -c '.classes[] | {coachType, available, racAvailable, waitlisted, status}'
+
+step "A confirmed passenger cancels -> RAC 1 is confirmed, WL 1 moves up to RAC (automatic promotion)"
+curl -sf -X POST "$GW/api/bookings/$SOLO/cancel" -H "Authorization: Bearer $TOKEN" | jq -c '{status, refundAmount}'
+wait_for "$GW/api/bookings/$WL" '.passengers[0].status' RAC "$TOKEN" >/dev/null
+curl -sf "$GW/api/bookings/$RAC" -H "Authorization: Bearer $TOKEN" | jq -c '{pnr, passengers: [.passengers[] | "\(.bookingStatus) -> \(.currentStatus)"]}'
+curl -sf "$GW/api/bookings/$WL" -H "Authorization: Bearer $TOKEN" | jq -c '{pnr, passengers: [.passengers[] | "\(.bookingStatus) -> \(.currentStatus)"]}'
+[[ "$(curl -sf "$GW/api/bookings/$RAC" -H "Authorization: Bearer $TOKEN" | j '.passengers[0].status')" == CNF ]]
+sleep 2
+curl -sf "$GW/api/notifications?size=3" -H "Authorization: Bearer $TOKEN" | jq -r '.content[] | "- \(.subject)"'
+
 printf '\n\033[1;32mE2E smoke test passed\033[0m\n'

@@ -1,0 +1,106 @@
+# RailFlow alert rules. Loaded by Prometheus in docker compose, and mirrored into a PrometheusRule for
+# Kubernetes (infra/k8s/components/monitoring). Each alert names the runbook action in its description.
+groups:
+  - name: railflow-availability
+    rules:
+      - alert: ServiceDown
+        expr: up{job="railflow"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.instance }} is down"
+          description: "Prometheus cannot scrape {{ $labels.instance }} for 1m. Check pod status / logs."
+      - alert: High5xxRate
+        expr: |
+          sum by (application) (rate(http_server_requests_seconds_count{status=~"5..", uri!~"/actuator.*"}[5m]))
+            / clamp_min(sum by (application) (rate(http_server_requests_seconds_count{uri!~"/actuator.*"}[5m])), 1e-9) > 0.02
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.application }}: more than 2% of requests fail with 5xx"
+          description: "Look at the error logs filtered by traceId, then open the trace in Jaeger."
+      - alert: BookingLatencyHigh
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{application="booking-service", uri="/api/bookings", method="POST"}[5m]))) > 0.8
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Seat-hold p95 above 800 ms (SLO)"
+          description: "Check Redis latency, DB pool saturation (hikaricp_connections_pending) and train-service."
+      - alert: CircuitBreakerOpen
+        expr: max by (application, name) (resilience4j_circuitbreaker_state{state=~"open|forced_open"}) == 1
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "Circuit breaker {{ $labels.name }} is open in {{ $labels.application }}"
+          description: "A downstream dependency is failing; requests are being short-circuited with 503."
+      - alert: DbPoolSaturated
+        expr: max by (application) (hikaricp_connections_pending) > 5
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.application }} has requests waiting for DB connections"
+          description: "Slow queries or too small a pool. Check pg_stat_activity."
+
+  - name: railflow-messaging
+    rules:
+      - alert: OutboxRelayLagging
+        expr: max by (application) (railflow_outbox_oldest_pending_seconds) > 60
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.application }}: events stuck in the outbox for over a minute"
+          description: "Kafka unreachable or the relay is failing. Bookings will not confirm until it drains."
+      - alert: KafkaListenerErrors
+        expr: sum by (application) (rate(spring_kafka_listener_seconds_count{error!="none"}[5m])) > 0.1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.application }}: Kafka listener failures"
+          description: "Messages are being retried and may end up on a -dlt topic."
+
+  - name: railflow-business
+    rules:
+      - alert: PaymentFailureSpike
+        expr: |
+          sum(rate(railflow_payment_failed_total[10m]))
+            / clamp_min(sum(rate(railflow_payment_succeeded_total[10m])) + sum(rate(railflow_payment_failed_total[10m])), 1e-9) > 0.2
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "More than 20% of payments fail"
+          description: "Likely a payment-provider incident. Check provider status and payment-service logs."
+      - alert: PaymentSignatureForgery
+        expr: increase(railflow_payment_signature_invalid_total[5m]) > 3
+        labels: { severity: critical }
+        annotations:
+          summary: "Repeated invalid payment signatures"
+          description: "Someone is submitting forged payment callbacks or webhooks."
+      - alert: BookingsFailingAfterPayment
+        expr: increase(railflow_booking_confirmation_total{outcome="FAILED"}[15m]) > 5
+        labels: { severity: warning }
+        annotations:
+          summary: "Paid bookings are failing (seats lost) and being refunded"
+          description: "Holds are expiring before payment completes or Redis lost locks. Check hold TTL and Redis."
+
+  - name: railflow-security
+    rules:
+      - alert: BruteForceSuspected
+        expr: sum(rate(railflow_auth_events_total{event="LOGIN_FAILED"}[5m])) > 1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Sustained failed logins (> 1/s)"
+          description: "Query GET /api/auth/admin/audit?event=LOGIN_FAILED for source IPs; consider blocking at the WAF."
+      - alert: AccountLockoutSpike
+        expr: increase(railflow_auth_events_total{event="ACCOUNT_LOCKED"}[15m]) > 10
+        labels: { severity: warning }
+        annotations:
+          summary: "Many accounts locked in 15 minutes"
+          description: "Possible credential-stuffing campaign."
+      - alert: RefreshTokenReuse
+        expr: increase(railflow_auth_events_total{event="REFRESH_TOKEN_REUSED"}[10m]) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "A rotated refresh token was replayed"
+          description: "Token theft detected; the session family was revoked. Investigate the user in the audit log."

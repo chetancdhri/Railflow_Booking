@@ -41,5 +41,5 @@ variable "kafka_instance_type" {
 variable "services" {
   type = list(string)
   default = ["api-gateway", "auth-service", "train-service", "booking-service",
-  "payment-service", "notification-service", "analytics-service"]
+  "payment-service", "notification-service", "analytics-service", "web-app"]
 }

@@ -9,5 +9,9 @@ data:
   SMTP_HOST: mailpit
   SMTP_PORT: "1025"
   PAYMENT_PROVIDER: mock
+  JWKS_URI: http://auth-service:8081/.well-known/jwks.json
+  TRACING_ENABLED: "true"
+  TRACING_SAMPLING: "1.0"
+  OTLP_ENDPOINT: http://jaeger:4318/v1/traces
   CORS_ORIGINS: "https://*.railflow.dev,http://localhost:*"
   JAVA_OPTS: "-XX:MaxRAMPercentage=75 -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError"

@@ -1,6 +1,10 @@
 package com.railflow.common.messaging;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.tracing.Tracer;
+import io.micrometer.tracing.propagation.Propagator;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
@@ -22,7 +26,10 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.backoff.ExponentialBackOff;
 
-@AutoConfiguration(after = {KafkaAutoConfiguration.class, JdbcTemplateAutoConfiguration.class})
+@AutoConfiguration(after = {KafkaAutoConfiguration.class, JdbcTemplateAutoConfiguration.class},
+        afterName = {"org.springframework.boot.actuate.autoconfigure.tracing.MicrometerTracingAutoConfiguration",
+                "org.springframework.boot.actuate.autoconfigure.tracing.OpenTelemetryTracingAutoConfiguration",
+                "org.springframework.boot.actuate.autoconfigure.metrics.CompositeMeterRegistryAutoConfiguration"})
 @ConditionalOnClass({KafkaTemplate.class, JdbcTemplate.class})
 @EnableScheduling
 public class RailflowMessagingAutoConfiguration {
@@ -47,8 +54,14 @@ public class RailflowMessagingAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public OutboxService outboxService(JdbcTemplate jdbc, ObjectMapper objectMapper) {
-        return new OutboxService(jdbc, objectMapper);
+    public TraceCarrier traceCarrier(ObjectProvider<Tracer> tracer, ObjectProvider<Propagator> propagator) {
+        return new TraceCarrier(tracer.getIfAvailable(), propagator.getIfAvailable());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public OutboxService outboxService(JdbcTemplate jdbc, ObjectMapper objectMapper, TraceCarrier traces) {
+        return new OutboxService(jdbc, objectMapper, traces);
     }
 
     @Bean
@@ -63,7 +76,9 @@ public class RailflowMessagingAutoConfiguration {
             matchIfMissing = true)
     public OutboxPublisher outboxPublisher(JdbcTemplate jdbc, KafkaTemplate<String, String> kafka,
                                            PlatformTransactionManager txManager,
-                                           @Value("${railflow.messaging.outbox.batch-size:100}") int batchSize) {
-        return new OutboxPublisher(jdbc, kafka, new TransactionTemplate(txManager), batchSize);
+                                           @Value("${railflow.messaging.outbox.batch-size:100}") int batchSize,
+                                           TraceCarrier traces, ObjectProvider<MeterRegistry> metrics) {
+        return new OutboxPublisher(jdbc, kafka, new TransactionTemplate(txManager), batchSize, traces,
+                metrics.getIfAvailable());
     }
 }

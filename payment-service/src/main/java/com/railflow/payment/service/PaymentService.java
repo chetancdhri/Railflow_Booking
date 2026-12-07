@@ -67,10 +67,11 @@ public class PaymentService {
                     transition(p, PaymentStatus.CANCELLED, "Booking hold expired");
                 }
             });
-            case BOOKING_CANCELLED -> payments.findByBookingIdForUpdate(e.bookingId()).ifPresent(p -> {
+            case BOOKING_CANCELLED, WAITLIST_DROPPED -> payments.findByBookingIdForUpdate(e.bookingId()).ifPresent(p -> {
                 BigDecimal refund = e.refundAmount() == null ? BigDecimal.ZERO : e.refundAmount();
                 if (refund.signum() > 0) {
-                    refund(p, refund, "Booking cancelled");
+                    refund(p, refund, e.type() == BookingEventType.WAITLIST_DROPPED
+                            ? "Waitlisted passengers dropped at charting" : "Booking cancelled");
                 } else if (p.getStatus().isPayable()) {
                     transition(p, PaymentStatus.CANCELLED, "Booking cancelled before payment");
                 }
@@ -208,17 +209,24 @@ public class PaymentService {
     }
 
     private void refund(Payment p, BigDecimal amount, String reason) {
-        if (p.getStatus() != PaymentStatus.SUCCEEDED) {
+        if (p.getStatus() != PaymentStatus.SUCCEEDED && p.getStatus() != PaymentStatus.PARTIALLY_REFUNDED) {
             if (p.getStatus().isPayable()) {
                 transition(p, PaymentStatus.CANCELLED, reason);
             }
             return;   // nothing captured (or already refunding) -> nothing to refund
         }
-        BigDecimal capped = amount.min(p.getAmount());
+        // Partial refunds accumulate (waitlist drop, then cancellation): never refund more than was captured.
+        BigDecimal capped = amount.min(p.getAmount().subtract(p.getRefundedAmount()));
+        if (capped.signum() <= 0) {
+            return;
+        }
+        int n = p.getRefundCount() + 1;
         // Gateway errors propagate: the Kafka listener retries with back-off, then dead-letters for ops.
-        GatewayRefund r = gateway.refund(p.getProviderPaymentId(), capped, "refund-" + p.getBookingId());
+        GatewayRefund r = gateway.refund(p.getProviderPaymentId(), capped, "refund-" + p.getBookingId() + "-" + n);
+        p.setRefundCount(n);
         p.setRefundReference(r.refundId());
-        p.setRefundedAmount(capped);
+        p.setLastRefundAmount(capped);
+        p.setRefundedAmount(p.getRefundedAmount().add(capped));
         if (r.processed()) {
             completeRefund(p);
         } else {
@@ -231,7 +239,8 @@ public class PaymentService {
                 ? PaymentStatus.REFUNDED : PaymentStatus.PARTIALLY_REFUNDED;
         transition(p, done, null);
         metrics.counter("railflow.payment.refunded").increment();
-        publish(p, PaymentEventType.REFUND_COMPLETED, p.getRefundedAmount(), null);
+        publish(p, PaymentEventType.REFUND_COMPLETED,
+                p.getLastRefundAmount() != null ? p.getLastRefundAmount() : p.getRefundedAmount(), null);
     }
 
     private void transition(Payment p, PaymentStatus status, String reason) {

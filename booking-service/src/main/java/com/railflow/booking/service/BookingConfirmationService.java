@@ -45,6 +45,7 @@ public class BookingConfirmationService {
     private final BookingProperties props;
     private final Clock clock;
     private final MeterRegistry metrics;
+    private final WaitlistService waitlist;
 
     public enum Outcome { CONFIRMED, FAILED, DUPLICATE, IGNORED }
 
@@ -56,8 +57,8 @@ public class BookingConfirmationService {
         }
         boolean holdable = snapshot.getStatus() == BookingStatus.PENDING_PAYMENT
                 || snapshot.getStatus() == BookingStatus.EXPIRED;
-        boolean lockHeld = holdable && locks.acquire(snapshot.getTrainRunId(), snapshot.getLockToken(),
-                snapshot.seats(), snapshot.getFromIdx(), snapshot.getToIdx(), props.holdTtl()).acquired();
+        boolean lockHeld = holdable && (snapshot.seats().isEmpty() || locks.acquire(snapshot.getTrainRunId(), snapshot.getLockToken(),
+                snapshot.seats(), snapshot.getFromIdx(), snapshot.getToIdx(), props.holdTtl()).acquired());
         Outcome outcome;
         try {
             outcome = tx.execute(status -> {
@@ -75,6 +76,7 @@ public class BookingConfirmationService {
                             return Outcome.FAILED;
                         }
                         allocations.saveAllAndFlush(b.seats().stream().map(s -> SeatAllocation.of(b, s)).toList());
+                        waitlist.enqueue(b);                  // RAC / WL passengers join the FIFO queue
                         b.transitionTo(BookingStatus.CONFIRMED, null, clock.instant());
                         outbox.enqueue(Topics.BOOKING_EVENTS, b.getId().toString(),
                                 BookingEventType.BOOKING_CONFIRMED.name(),

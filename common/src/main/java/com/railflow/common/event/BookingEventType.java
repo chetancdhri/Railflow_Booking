@@ -12,5 +12,9 @@ public enum BookingEventType {
     /** Cancelled by the passenger or due to train cancellation; refundAmount may be > 0. */
     BOOKING_CANCELLED,
     /** Train for this booking is running late. */
-    TRAIN_DELAYED
+    TRAIN_DELAYED,
+    /** Seats freed up: RAC passengers moved to CNF and/or waitlisted passengers moved to RAC/CNF. */
+    WAITLIST_PROMOTED,
+    /** Chart prepared: passengers still waitlisted are dropped; refundAmount covers them. */
+    WAITLIST_DROPPED
 }

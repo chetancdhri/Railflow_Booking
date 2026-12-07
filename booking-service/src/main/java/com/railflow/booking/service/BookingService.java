@@ -63,6 +63,8 @@ public class BookingService {
     private final BookingProperties props;
     private final Clock clock;
     private final MeterRegistry metrics;
+    private final WaitlistService waitlist;
+    private final com.railflow.booking.repository.WaitlistRepository waitlistEntries;
 
     public BookingResponse create(AuthUser user, CreateBookingRequest req, String idempotencyKey) {
         if (idempotencyKey == null || idempotencyKey.length() < 8 || idempotencyKey.length() > 64) {
@@ -70,7 +72,7 @@ public class BookingService {
         }
         Optional<Booking> existing = bookings.findByUserIdAndIdempotencyKey(user.userId(), idempotencyKey);
         if (existing.isPresent()) {
-            return toResponse(existing.get());
+            return toResponse(existing.get(), waitlist.currentStatuses(existing.get()));
         }
         int count = req.passengers().size();
         if (count > props.maxPassengers()) {
@@ -86,19 +88,21 @@ public class BookingService {
         validateJourney(journey, coachType);
         BigDecimal fare = journey.fares().get(coachType);
 
-        // ---- seat selection + distributed hold ----
+        // ---- seat plan (CNF -> RAC -> WL) + distributed hold ----
         String token = UUID.randomUUID().toString();
-        Set<String> unavailable = new HashSet<>(
-                allocations.findOccupiedSeats(journey.runId(), journey.fromIdx(), journey.toIdx()));
-        unavailable.addAll(locks.heldSeats(journey.runId(), journey.fromIdx(), journey.toIdx()));
-        List<String> seats = null;
-        for (int attempt = 1; attempt <= props.allocationAttempts() && seats == null; attempt++) {
-            List<String> candidate = SeatAllocator.allocate(journey.coachesOfType(coachType), unavailable, count,
-                    req.seats(), java.util.concurrent.ThreadLocalRandom.current());
-            LockResult lock = locks.acquire(journey.runId(), token, candidate, journey.fromIdx(), journey.toIdx(),
-                    props.holdTtl());
+        long runId = journey.runId();
+        List<JourneyInfo.CoachInfo> coaches = journey.coachesOfType(coachType);
+        Set<String> racBerths = SeatLayout.racBerths(coachType, coaches);
+        Set<String> unavailable = new HashSet<>(allocations.findOccupiedSeats(runId, journey.fromIdx(), journey.toIdx()));
+        unavailable.addAll(locks.heldSeats(runId, journey.fromIdx(), journey.toIdx()));
+        SeatPlan plan = null;
+        for (int attempt = 1; attempt <= props.allocationAttempts() && plan == null; attempt++) {
+            SeatPlan candidate = plan(coaches, racBerths, unavailable, req, runId, coachType);
+            List<String> toHold = candidate.heldSeats();
+            LockResult lock = toHold.isEmpty() ? new LockResult(true, Set.of())
+                    : locks.acquire(runId, token, toHold, journey.fromIdx(), journey.toIdx(), props.holdTtl());
             if (lock.acquired()) {
-                seats = candidate;
+                plan = candidate;
             } else {
                 metrics.counter("railflow.booking.lock.conflicts").increment();
                 if (req.seats() != null && !req.seats().isEmpty()) {
@@ -108,16 +112,17 @@ public class BookingService {
                 unavailable.addAll(lock.conflictingSeats());
             }
         }
-        if (seats == null) {
+        if (plan == null) {
             throw ApiException.conflict("SEATS_CONTENDED", "Seats are in very high demand, please retry");
         }
 
         // ---- persist (state + event atomically) ----
-        final List<String> heldSeats = seats;
+        final SeatPlan heldPlan = plan;
+        final List<String> heldSeats = plan.heldSeats();
         Booking booking;
         try {
             booking = tx.execute(status -> {
-                Booking b = newBooking(user, idempotencyKey, journey, coachType, fare, token, req.passengers(), heldSeats);
+                Booking b = newBooking(user, idempotencyKey, journey, coachType, fare, token, req.passengers(), heldPlan);
                 bookings.saveAndFlush(b);
                 outbox.enqueue(Topics.BOOKING_EVENTS, b.getId().toString(), BookingEventType.BOOKING_CREATED.name(),
                         event(b, BookingEventType.BOOKING_CREATED, BigDecimal.ZERO, null));
@@ -125,18 +130,58 @@ public class BookingService {
             });
         } catch (DataIntegrityViolationException e) {
             // Same Idempotency-Key raced in a parallel request: return the winner's booking.
-            locks.release(journey.runId(), token, heldSeats, journey.fromIdx(), journey.toIdx());
+            locks.release(runId, token, heldSeats, journey.fromIdx(), journey.toIdx());
             return bookings.findByUserIdAndIdempotencyKey(user.userId(), idempotencyKey)
                     .map(BookingMapper::toResponse).orElseThrow(() -> e);
         } catch (RuntimeException e) {
-            locks.release(journey.runId(), token, heldSeats, journey.fromIdx(), journey.toIdx());
+            locks.release(runId, token, heldSeats, journey.fromIdx(), journey.toIdx());
             throw e;
         }
-        metrics.counter("railflow.booking.created").increment();
-        log.info("Booking {} PNR {} holding {} on run {} until {}", booking.getId(), booking.getPnr(), heldSeats,
-                journey.runId(), booking.getHoldExpiresAt());
-        broadcaster.publish(journey.runId());
+        metrics.counter("railflow.booking.holds").increment();   // not ".created": OpenMetrics reserves that suffix
+        log.info("Booking {} PNR {} holding {} (RAC {}, WL {}) on run {} until {}", booking.getId(), booking.getPnr(),
+                plan.cnf(), plan.rac(), plan.waitlisted(), runId, booking.getHoldExpiresAt());
+        broadcaster.publish(runId);
         return toResponse(booking);
+    }
+
+    /** cnf: confirmed berths, rac: RAC half-berths, waitlisted: passengers that get a WL number on payment. */
+    record SeatPlan(List<String> cnf, List<String> rac, int waitlisted) {
+        List<String> heldSeats() {
+            List<String> all = new ArrayList<>(cnf);
+            all.addAll(rac);
+            return all;
+        }
+    }
+
+    private SeatPlan plan(List<JourneyInfo.CoachInfo> coaches, Set<String> racBerths, Set<String> unavailable,
+                          CreateBookingRequest req, long runId, String coachType) {
+        int count = req.passengers().size();
+        Set<String> notForCnf = new HashSet<>(unavailable);
+        notForCnf.addAll(racBerths);                     // RAC quota is never sold as a regular berth
+        var random = java.util.concurrent.ThreadLocalRandom.current();
+        if (req.seats() != null && !req.seats().isEmpty()) {
+            return new SeatPlan(SeatAllocator.allocate(coaches, notForCnf, count, req.seats(), random), List.of(), 0);
+        }
+        int freeCnf = 0;
+        for (JourneyInfo.CoachInfo c : coaches) {
+            for (int n = 1; n <= c.seatCount(); n++) {
+                freeCnf += notForCnf.contains(SeatAllocator.seatId(c.coachCode(), n)) ? 0 : 1;
+            }
+        }
+        if (freeCnf >= count) {
+            return new SeatPlan(SeatAllocator.allocate(coaches, notForCnf, count, null, random), List.of(), 0);
+        }
+        if (!req.waitlistAllowed()) {
+            throw ApiException.conflict("NOT_ENOUGH_SEATS", "Only " + freeCnf + " confirmed seat(s) available");
+        }
+        List<String> cnf = freeCnf > 0 ? SeatAllocator.allocate(coaches, notForCnf, freeCnf, null, random) : List.of();
+        List<String> rac = SeatLayout.racSlots(racBerths).stream().filter(s -> !unavailable.contains(s))
+                .limit(count - cnf.size()).toList();
+        int wl = count - cnf.size() - rac.size();
+        if (wl > 0 && waitlist.waitlisted(runId, coachType) + wl > props.maxWaitlist()) {
+            throw ApiException.conflict("REGRET", "Waitlist for this class is full (REGRET)");
+        }
+        return new SeatPlan(cnf, rac, wl);
     }
 
     private void validateJourney(JourneyInfo journey, String coachType) {
@@ -153,7 +198,7 @@ public class BookingService {
     }
 
     private Booking newBooking(AuthUser user, String idemKey, JourneyInfo j, String coachType, BigDecimal fare,
-                               String token, List<PassengerRequest> passengers, List<String> seats) {
+                               String token, List<PassengerRequest> passengers, SeatPlan plan) {
         Instant now = clock.instant();
         Booking b = new Booking();
         b.setId(UUID.randomUUID());
@@ -185,7 +230,15 @@ public class BookingService {
             p.setName(pr.name().trim());
             p.setAge(pr.age());
             p.setGender(pr.gender());
-            p.setSeat(seats.get(i));
+            if (i < plan.cnf().size()) {
+                p.setSeat(plan.cnf().get(i));
+                p.setStatus(PassengerStatus.CNF);
+            } else if (i < plan.cnf().size() + plan.rac().size()) {
+                p.setSeat(plan.rac().get(i - plan.cnf().size()));
+                p.setStatus(PassengerStatus.RAC);
+            } else {
+                p.setStatus(PassengerStatus.WL);
+            }
             b.getPassengers().add(p);
         }
         return b;
@@ -203,6 +256,7 @@ public class BookingService {
     public BookingResponse cancel(AuthUser user, UUID bookingId) {
         CancelOutcome outcome = tx.execute(status -> {
             Booking b = bookings.findForUpdate(bookingId).orElseThrow(() -> ApiException.notFound("Booking"));
+            BigDecimal alreadyRefunded = b.getRefundAmount();
             if (!b.getUserId().equals(user.userId()) && !user.isAdmin()) {
                 throw ApiException.notFound("Booking");
             }
@@ -212,8 +266,9 @@ public class BookingService {
                     yield new CancelOutcome(b, true);
                 }
                 case CONFIRMED -> {
-                    BigDecimal refund = RefundPolicy.refundFor(b.getTotalAmount(), BookingMapper.departureInstant(b),
-                            clock.instant());
+                    // policy applies to what was not already refunded (e.g. passengers dropped at charting)
+                    BigDecimal refund = RefundPolicy.refundFor(b.getTotalAmount().subtract(alreadyRefunded),
+                            BookingMapper.departureInstant(b), clock.instant());
                     cancelConfirmed(b, refund, "Cancelled by passenger");
                     yield new CancelOutcome(b, false);
                 }
@@ -222,7 +277,15 @@ public class BookingService {
             };
         });
         afterCancel(outcome);
-        return toResponse(outcome.booking());
+        if (!outcome.releaseHold()) {
+            // committed berths were freed: hand them to the RAC / waitlist queue right away
+            try {
+                waitlist.promote(outcome.booking().getTrainRunId(), outcome.booking().getCoachType());
+            } catch (Exception e) {
+                log.warn("Immediate promotion failed (the sweep will retry): {}", e.getMessage());
+            }
+        }
+        return toResponse(outcome.booking(), waitlist.currentStatuses(outcome.booking()));
     }
 
     /** Operator cancelled the train: full refund for everyone, idempotent per booking. */
@@ -239,7 +302,7 @@ public class BookingService {
                     yield new CancelOutcome(b, true);
                 }
                 case CONFIRMED -> {
-                    cancelConfirmed(b, b.getTotalAmount(), why);
+                    cancelConfirmed(b, b.getTotalAmount().subtract(b.getRefundAmount()), why);
                     yield new CancelOutcome(b, false);
                 }
                 default -> null;
@@ -258,8 +321,9 @@ public class BookingService {
 
     private void cancelConfirmed(Booking b, BigDecimal refund, String reason) {
         allocations.release(b.getId());
-        b.setRefundAmount(refund);
-        b.setRefundStatus(refund.signum() > 0 ? RefundStatus.PENDING : RefundStatus.NONE);
+        waitlistEntries.deactivateForBooking(b.getId());
+        b.setRefundAmount(b.getRefundAmount().add(refund));
+        b.setRefundStatus(refund.signum() > 0 ? RefundStatus.PENDING : b.getRefundStatus());
         b.transitionTo(BookingStatus.CANCELLED, reason, clock.instant());
         outbox.enqueue(Topics.BOOKING_EVENTS, b.getId().toString(), BookingEventType.BOOKING_CANCELLED.name(),
                 event(b, BookingEventType.BOOKING_CANCELLED, refund, reason));
@@ -279,24 +343,25 @@ public class BookingService {
     @Transactional(readOnly = true)
     public BookingResponse get(AuthUser user, UUID id) {
         Booking b = bookings.findById(id).orElseThrow(() -> ApiException.notFound("Booking"));
-        return toResponse(checkAccess(user, b));
+        return toResponse(checkAccess(user, b), waitlist.currentStatuses(b));
     }
 
     @Transactional(readOnly = true)
     public BookingResponse byPnr(AuthUser user, String pnr) {
         Booking b = bookings.findByPnr(pnr).orElseThrow(() -> ApiException.notFound("Booking"));
-        return toResponse(checkAccess(user, b));
+        return toResponse(checkAccess(user, b), waitlist.currentStatuses(b));
     }
 
     @Transactional(readOnly = true)
     public Page<BookingResponse> mine(AuthUser user, int page, int size) {
         return bookings.findByUserIdOrderByCreatedAtDesc(user.userId(), PageRequest.of(page, Math.min(size, 50)))
-                .map(BookingMapper::toResponse);
+                .map(b -> toResponse(b, waitlist.currentStatuses(b)));
     }
 
     @Transactional(readOnly = true)
     public Page<BookingResponse> search(BookingStatus status, Long runId, int page, int size) {
-        return bookings.search(status, runId, PageRequest.of(page, Math.min(size, 100))).map(BookingMapper::toResponse);
+        return bookings.search(status, runId, PageRequest.of(page, Math.min(size, 100)))
+                .map(b -> toResponse(b, waitlist.currentStatuses(b)));
     }
 
     private static Booking checkAccess(AuthUser user, Booking b) {
