@@ -18,6 +18,8 @@ Docker · Kubernetes (Kustomize) · AWS (EKS, RDS, ElastiCache, MSK) via Terrafo
 | **Payment security** | HMAC-verified checkout callbacks and webhooks (Razorpay adapter + sandbox) |
 | **Production operations** | Probes, HPA, PDB, NetworkPolicy, rate limiting, circuit breakers, Prometheus metrics |
 
+![Admin dashboard: KPIs, revenue trends, bookings, train operations and the live SSE seat map](docs/dashboard.png)
+
 ---
 
 ## Architecture
