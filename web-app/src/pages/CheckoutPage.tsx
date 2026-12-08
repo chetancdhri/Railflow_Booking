@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Countdown } from "../components/Countdown";
 import { StatusBadge } from "../components/StatusBadge";
-import { api, inr, post } from "../lib/api";
+import { api, ApiError, inr, post } from "../lib/api";
 import type { Booking, Payment, PaymentOrder } from "../lib/types";
 
 declare global {
@@ -34,18 +34,37 @@ export function CheckoutPage() {
   const awaitConfirmation = async () => {
     setStage("confirming");
     for (let i = 0; i < 40; i++) {
-      const cur = await api<Booking>(`/api/bookings/${id}`);
-      if (cur.status !== "PENDING_PAYMENT") return navigate(`/bookings/${id}`, { replace: true });
+      try {
+        const cur = await api<Booking>(`/api/bookings/${id}`);
+        if (cur.status !== "PENDING_PAYMENT") return navigate(`/bookings/${id}`, { replace: true });
+      } catch {
+        /* a blip while polling is not a payment failure: keep waiting */
+      }
       await new Promise((r) => setTimeout(r, 750));
     }
     navigate(`/bookings/${id}`);
+  };
+
+  /**
+   * The payment record is created asynchronously (booking-service -> Kafka -> payment-service), so a very quick
+   * click can arrive before it exists. Retry that one case briefly instead of showing an error.
+   */
+  const whenPaymentReady = async <T,>(call: () => Promise<T>): Promise<T> => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await call();
+      } catch (e) {
+        if (!(e instanceof ApiError) || e.code !== "PAYMENT_NOT_READY" || attempt >= 10) throw e;
+        await new Promise((r) => setTimeout(r, 500));
+      }
+    }
   };
 
   const pay = async () => {
     setError(null);
     setStage("paying");
     try {
-      const order = await post<PaymentOrder>(`/api/payments/${id}/initiate`);
+      const order = await whenPaymentReady(() => post<PaymentOrder>(`/api/payments/${id}/initiate`));
       if (order.provider === "MOCK") {
         setSandbox(true);
         return;
@@ -55,8 +74,13 @@ export function CheckoutPage() {
         key: order.providerKey, order_id: order.orderId, amount: Math.round(order.amount * 100), currency: order.currency,
         name: "RailFlow", description: `PNR ${b?.pnr}`,
         handler: async (r: { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }) => {
-          await post<Payment>("/api/payments/verify", { bookingId: id, orderId: r.razorpay_order_id,
-            providerPaymentId: r.razorpay_payment_id, signature: r.razorpay_signature });
+          try {
+            await post<Payment>("/api/payments/verify", { bookingId: id, orderId: r.razorpay_order_id,
+              providerPaymentId: r.razorpay_payment_id, signature: r.razorpay_signature });
+          } catch (e) {
+            // The provider's webhook still confirms a genuine payment even if this browser call failed.
+            setError(`${(e as Error).message}. If money was debited, the booking confirms automatically within a minute.`);
+          }
           await awaitConfirmation();
         },
         modal: { ondismiss: () => setStage("idle") },
@@ -69,9 +93,13 @@ export function CheckoutPage() {
 
   const simulate = async (outcome: "success" | "failure") => {
     setSandbox(false);
-    const p = await post<Payment>(`/api/payments/${id}/simulate?outcome=${outcome}`);
-    if (p.status === "SUCCEEDED") return awaitConfirmation();
-    setError(`Payment ${p.status.toLowerCase()}${p.failureReason ? `: ${p.failureReason}` : ""}. Your seats are still held — try again.`);
+    try {
+      const p = await whenPaymentReady(() => post<Payment>(`/api/payments/${id}/simulate?outcome=${outcome}`));
+      if (p.status === "SUCCEEDED") return await awaitConfirmation();
+      setError(`Payment ${p.status.toLowerCase()}${p.failureReason ? `: ${p.failureReason}` : ""}. Your seats are still held — try again.`);
+    } catch (e) {
+      setError((e as Error).message);
+    }
     setStage("idle");
   };
 

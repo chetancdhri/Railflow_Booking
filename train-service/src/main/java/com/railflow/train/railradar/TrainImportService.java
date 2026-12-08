@@ -13,10 +13,13 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Makes a real train bookable: imports its timetable and rake from RailRadar (once per train, then served locally)
@@ -38,9 +41,9 @@ public class TrainImportService {
     private final TrainRunRepository runs;
     private final StationRepository stations;
     private final EntityManager em;
+    private final CacheManager cacheManager;
 
     @Transactional
-    @CacheEvict(cacheNames = CacheConfig.SEARCH, allEntries = true)
     public RunDto ensureRun(String trainNumber, LocalDate runDate) {
         String number = RailRadarClient.trainNumber(trainNumber);
         LocalDate today = LocalDate.now(IST);
@@ -73,6 +76,17 @@ public class TrainImportService {
             TrainRun r = new TrainRun();
             r.setTrain(t);
             r.setRunDate(runDate);
+            // Searches cached before this run existed would keep showing the train as "not opened": clear them,
+            // but only once the transaction commits, and only when something actually changed.
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    Cache search = cacheManager.getCache(CacheConfig.SEARCH);
+                    if (search != null) {
+                        search.clear();
+                    }
+                }
+            });
             return runs.save(r);
         });
         return toDto(run, t);
@@ -82,7 +96,7 @@ public class TrainImportService {
         TimetableMapper.Plan plan;
         try {
             plan = TimetableMapper.plan(railRadar.schedule(number).data());
-        } catch (IllegalArgumentException | NullPointerException e) {
+        } catch (IllegalArgumentException | NullPointerException | java.time.DateTimeException e) {
             throw ApiException.badRequest("UNSUPPORTED_TRAIN", "Timetable of " + number + " cannot be imported");
         }
         if (plan.coaches().isEmpty()) {

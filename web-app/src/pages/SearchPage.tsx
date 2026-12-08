@@ -23,11 +23,12 @@ export function SearchPage() {
   useEffect(() => {
     const f = params.get("from"), t = params.get("to"), d = params.get("date");
     if (!f || !t || !d) return;
-    api<Station[]>(`/api/stations?q=${f}`).then((s) => setFrom(s.find((x) => x.code === f) ?? null));
-    api<Station[]>(`/api/stations?q=${t}`).then((s) => setTo(s.find((x) => x.code === t) ?? null));
+    // Only fills the form back in; a failure here must not break the search itself.
+    api<Station[]>(`/api/stations?q=${encodeURIComponent(f)}`).then((s) => setFrom(s.find((x) => x.code === f) ?? null)).catch(() => {});
+    api<Station[]>(`/api/stations?q=${encodeURIComponent(t)}`).then((s) => setTo(s.find((x) => x.code === t) ?? null)).catch(() => {});
     setLoading(true);
     setError(null);
-    getWithHeader<TrainResult[]>(`/api/trains/search?from=${f}&to=${t}&date=${d}`, "X-Live-Data")
+    getWithHeader<TrainResult[]>(`/api/trains/search?from=${encodeURIComponent(f)}&to=${encodeURIComponent(t)}&date=${encodeURIComponent(d)}`, "X-Live-Data")
       .then((r) => { setResults(r.body); setLiveState(r.header as LiveDataState | null); })
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));

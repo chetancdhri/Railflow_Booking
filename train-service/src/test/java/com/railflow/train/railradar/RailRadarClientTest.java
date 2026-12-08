@@ -28,7 +28,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
  * Exercises the client against a local fake of the RailRadar API (real recorded payloads) and a real Redis.
  * No test ever reaches the real API: the quota is too small to spend on CI.
  */
-@Testcontainers
+@Testcontainers(disabledWithoutDocker = true)
 class RailRadarClientTest {
 
     @Container
@@ -221,6 +221,15 @@ class RailRadarClientTest {
         }
         assertThat(hits).hasValue(1);
         assertThat(c.circuitState()).isEqualTo("CLOSED");
+    }
+
+    @Test
+    void successWithoutDataIsNeitherCachedNorReturned() {
+        routes.put("/v1/stations/NDLS/live", new Object[]{200, "{\"success\":true,\"data\":null}", 0});
+        RailRadarClient c = client();
+        assertThatThrownBy(() -> c.stationBoard("NDLS", 4))
+                .satisfies(e -> assertThat(((ApiException) e).getCode()).isEqualTo("RAILRADAR_UNAVAILABLE"));
+        assertThat(redis.hasKey("rr:c:board:NDLS:4")).isFalse();
     }
 
     @Test

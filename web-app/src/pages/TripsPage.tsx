@@ -7,7 +7,12 @@ import type { Booking, Page } from "../lib/types";
 export function TripsPage() {
   const [page, setPage] = useState(0);
   const [data, setData] = useState<Page<Booking> | null>(null);
-  useEffect(() => { api<Page<Booking>>(`/api/bookings?page=${page}&size=10`).then(setData); }, [page]);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    setError(null);
+    api<Page<Booking>>(`/api/bookings?page=${page}&size=10`).then(setData).catch((e: Error) => setError(e.message));
+  }, [page]);
+  if (error) return <div className="alert error" role="alert">Could not load your trips: {error}</div>;
   if (!data) return <div className="skeleton tall" />;
   return (
     <section>

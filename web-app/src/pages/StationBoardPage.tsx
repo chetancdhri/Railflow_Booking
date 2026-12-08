@@ -48,7 +48,7 @@ export function StationBoardPage() {
           <table className="table">
             <thead><tr><th>Train</th><th>Pf</th><th>Arr</th><th>Dep</th><th>Status</th></tr></thead>
             <tbody>
-              {d.data.trains.map((t) => (
+              {(d.data.trains ?? []).map((t) => (
                 <tr key={`${t.train.number}-${t.live.startDate}`}>
                   <td><Link to={`/live/${t.train.number}?date=${t.live.startDate}`}>{t.train.number}</Link> {t.train.name}<br />
                     <span className="muted small">{t.train.source} → {t.train.destination}</span></td>

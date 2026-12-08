@@ -30,7 +30,8 @@ export function LiveStatusPage() {
       .finally(() => setLoading(false));
   }, [number, date]);
 
-  const s = d?.data;
+  // Upstream may omit the route (no live data, cancelled run): render an empty table rather than crash.
+  const s = d?.data ? { ...d.data, route: d.data.route ?? [], exceptions: d.data.exceptions ?? [] } : undefined;
   const hereIdx = s?.route.findIndex((r) => r.stationCode === s.currentLocation?.stationCode) ?? -1;
   return (
     <div className="narrow wide">

@@ -9,11 +9,16 @@ export function TicketPage({ byPnr = false }: { byPnr?: boolean }) {
   const [b, setB] = useState<Booking | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const url = byPnr ? `/api/bookings/pnr/${pnr}` : `/api/bookings/${id}`;
 
   useEffect(() => {
     let stop = false;
-    const load = () => api<Booking>(url).then((x) => !stop && setB(x)).catch((e) => setError(e.message));
+    let loaded = false;
+    // Background refreshes that fail keep showing the last good ticket; only a failed first load is an error.
+    const load = () => api<Booking>(url)
+      .then((x) => { loaded = true; if (!stop) setB(x); })
+      .catch((e) => { if (!loaded && !stop) setError(e.message); });
     load();
     // RAC/WL tickets move as other passengers cancel: keep the status fresh.
     const t = setInterval(load, 10000);
@@ -25,10 +30,11 @@ export function TicketPage({ byPnr = false }: { byPnr?: boolean }) {
 
   const cancel = async () => {
     setConfirming(false);
+    setActionError(null);
     try {
       setB(await post<Booking>(`/api/bookings/${b.id}/cancel`));
     } catch (e) {
-      setError((e as Error).message);
+      setActionError((e as Error).message); // keep the ticket on screen
     }
   };
   const departed = new Date(b.departureTime).getTime() < Date.now();
@@ -36,6 +42,7 @@ export function TicketPage({ byPnr = false }: { byPnr?: boolean }) {
 
   return (
     <div className="narrow">
+      {actionError && <div className="alert error" role="alert">Cancellation failed: {actionError}</div>}
       <article className={`ticket status-${b.status.toLowerCase()}`}>
         <header>
           <div><span className="muted small">PNR</span><h2 className="pnr">{b.pnr}</h2></div>

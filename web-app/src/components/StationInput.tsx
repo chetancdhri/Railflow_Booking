@@ -10,18 +10,22 @@ export function StationInput({ label, value, onChange }: { label: string; value:
   const [active, setActive] = useState(0);
   const id = useId();
   const timer = useRef<number>();
+  const latest = useRef(0); // drop replies to older keystrokes that arrive after newer ones
 
   useEffect(() => setText(value ? `${value.name} (${value.code})` : ""), [value]);
 
   const search = (q: string) => {
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(async () => {
+      const seq = ++latest.current;
       try {
-        setOptions(await api<Station[]>(`/api/stations?q=${encodeURIComponent(q)}`));
+        const found = await api<Station[]>(`/api/stations?q=${encodeURIComponent(q)}`);
+        if (seq !== latest.current) return;
+        setOptions(found);
         setActive(0);
         setOpen(true);
       } catch {
-        setOptions([]);
+        if (seq === latest.current) setOptions([]);
       }
     }, 150);
   };

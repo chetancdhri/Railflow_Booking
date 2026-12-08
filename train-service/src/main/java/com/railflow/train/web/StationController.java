@@ -9,6 +9,8 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
@@ -23,8 +25,16 @@ public class StationController {
 
     @GetMapping
     public List<StationDto> search(@RequestParam(defaultValue = "") String q) {
-        List<Station> result = q.isBlank() ? stations.findAll() : stations.search(q.trim());
-        return result.stream().limit(50).map(s -> new StationDto(s.getId(), s.getCode(), s.getName(), s.getCity())).toList();
+        // LIKE wildcards in user input would turn "%" into "match everything"; strip them.
+        String query = q.replaceAll("[%_\\\\]", "").trim();
+        if (query.length() > 50) {
+            query = query.substring(0, 50);
+        }
+        // With the full directory synced (~13k rows) an empty query must not load the whole table.
+        List<Station> result = query.isEmpty()
+                ? stations.findAll(PageRequest.of(0, 50, Sort.by("name"))).getContent()
+                : stations.search(query);
+        return result.stream().map(s -> new StationDto(s.getId(), s.getCode(), s.getName(), s.getCity())).toList();
     }
 
     @PreAuthorize("hasRole('ADMIN')")

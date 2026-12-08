@@ -10,6 +10,7 @@ import org.springframework.context.event.EventListener;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Async;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 /**
@@ -36,17 +37,31 @@ public class StationSyncService {
         if (!props.active() || !props.syncStationsOnStartup() || stations.count() >= SYNCED_THRESHOLD) {
             return;
         }
+        trySync();
+    }
+
+    /** Retries hourly while the directory is still missing (e.g. the upstream was down at startup). */
+    @Scheduled(initialDelayString = "PT1H", fixedDelayString = "PT1H")
+    public void retryIfUnsynced() {
+        if (props.active() && props.syncStationsOnStartup() && stations.count() < SYNCED_THRESHOLD) {
+            trySync();
+        }
+    }
+
+    private void trySync() {
         // One replica does it; the others see the lock and skip.
-        if (!Boolean.TRUE.equals(redis.opsForValue().setIfAbsent("rr:lock:station-sync", "1",
-                java.time.Duration.ofMinutes(10)))) {
+        if (!Boolean.TRUE.equals(redis.opsForValue().setIfAbsent(LOCK, "1", java.time.Duration.ofMinutes(10)))) {
             return;
         }
         try {
             log.info("Station directory synced: {} new stations", sync());
         } catch (RuntimeException e) {
-            log.warn("Station directory sync skipped: {}", e.getMessage());
+            log.warn("Station directory sync failed, will retry: {}", e.getMessage());
+            redis.delete(LOCK); // let the next attempt (any replica) run instead of waiting out the lock
         }
     }
+
+    private static final String LOCK = "rr:lock:station-sync";
 
     /** Inserts stations that are not yet known; existing rows (including admin-edited ones) are left alone. */
     public int sync() {

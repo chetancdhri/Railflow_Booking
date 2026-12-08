@@ -234,7 +234,12 @@ public class RailRadarClient {
                     int status = res.getStatusCode().value();
                     JsonNode body = readBody(res.getBody().readAllBytes());
                     if (status >= 200 && status < 300 && body != null && body.path("success").asBoolean(false)) {
-                        return mapper.convertValue(body.get("data"), type);
+                        JsonNode dataNode = body.get("data");
+                        if (dataNode == null || dataNode.isNull()) {
+                            // Never cache or return an empty success: callers and the UI expect data.
+                            throw new UpstreamUnavailable(endpoint + " -> success without data");
+                        }
+                        return mapper.convertValue(dataNode, type);
                     }
                     String code = body == null ? null : body.path("error").path("code").asText(null);
                     String message = body == null ? null : body.path("error").path("message").asText(null);

@@ -6,15 +6,24 @@ import type { Notification, Page } from "../lib/types";
 export function InboxPage({ onRead }: { onRead: () => void }) {
   const [items, setItems] = useState<Notification[] | null>(null);
   const [open, setOpen] = useState<string | null>(null);
-  useEffect(() => { api<Page<Notification>>("/api/notifications?size=50").then((p) => setItems(p.content)); }, []);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api<Page<Notification>>("/api/notifications?size=50").then((p) => setItems(p.content)).catch((e: Error) => setError(e.message));
+  }, []);
   const read = async (n: Notification) => {
     setOpen(open === n.id ? null : n.id);
     if (!n.readAt) {
-      await post(`/api/notifications/${n.id}/read`);
+      // Mark read optimistically; a failed call just leaves it unread on the server, so roll back.
       setItems((all) => all!.map((x) => (x.id === n.id ? { ...x, readAt: new Date().toISOString() } : x)));
-      onRead();
+      try {
+        await post(`/api/notifications/${n.id}/read`);
+        onRead();
+      } catch {
+        setItems((all) => all!.map((x) => (x.id === n.id ? { ...x, readAt: undefined } : x)));
+      }
     }
   };
+  if (error) return <div className="alert error" role="alert">Could not load your inbox: {error}</div>;
   if (!items) return <div className="skeleton tall" />;
   return (
     <section className="narrow">

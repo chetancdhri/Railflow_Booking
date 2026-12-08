@@ -77,8 +77,14 @@ public class JourneySearchService {
         if (!runsOn(t.train().runDays(), runDate)) {
             return Optional.empty();
         }
-        LocalDateTime departure = date.atTime(LocalTime.parse(t.from().departure()));
-        LocalDateTime arrival = runDate.plusDays(Math.max(t.to().day(), 1) - 1L).atTime(LocalTime.parse(t.to().arrival()));
+        LocalDateTime departure;
+        LocalDateTime arrival;
+        try {
+            departure = date.atTime(LocalTime.parse(t.from().departure()));
+            arrival = runDate.plusDays(Math.max(t.to().day(), 1) - 1L).atTime(LocalTime.parse(t.to().arrival()));
+        } catch (java.time.DateTimeException e) {
+            return Optional.empty(); // one malformed upstream row must not take down the whole search
+        }
         long minutes = Duration.between(departure, arrival).toMinutes();
         return Optional.of(new TrainSearchResult(null, t.train().number(), t.train().name(), t.train().type(), runDate,
                 RunStatus.SCHEDULED, 0,

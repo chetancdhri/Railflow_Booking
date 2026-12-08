@@ -40,4 +40,12 @@ class JourneySearchServiceTest {
         // ...and there is no Wednesday departure, so Thursday at Ujjain has no train.
         assertThat(JourneySearchService.toResult(t, LocalDate.of(2026, 12, 10))).isEmpty();
     }
+
+    @Test
+    void malformedUpstreamTimeSkipsOnlyThatRow() {
+        BetweenTrain bad = new BetweenTrain(new TrainBrief("11111", "Broken", "Express", List.of()),
+                new BetweenStop("KOTA", "Kota", "Kota", "25:10", null, 1, 1),
+                new BetweenStop("BRC", "Vadodara", "Vadodara", null, "08:00", 2, 9), 500, 600, 3);
+        assertThat(JourneySearchService.toResult(bad, LocalDate.of(2026, 12, 10))).isEmpty();
+    }
 }
