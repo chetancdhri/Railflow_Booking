@@ -46,6 +46,10 @@ export function SearchPage() {
   return (
     <>
       <section className="hero">
+        <div className="hero-fx" aria-hidden>
+          <i className="orb o1" /><i className="orb o2" />
+          <div className="track"><svg className="loco" viewBox="0 0 120 22" width="120" height="22"><rect x="0" y="2" width="34" height="16" rx="4" /><rect x="38" y="2" width="34" height="16" rx="3" /><rect x="76" y="2" width="38" height="16" rx="8" /><g fill="#0b1f4d"><rect x="5" y="6" width="7" height="5" rx="1" /><rect x="16" y="6" width="7" height="5" rx="1" /><rect x="43" y="6" width="7" height="5" rx="1" /><rect x="54" y="6" width="7" height="5" rx="1" /><rect x="96" y="6" width="12" height="6" rx="2" /></g></svg></div>
+        </div>
         <span className="eyebrow">Indian Railways reservations</span>
         <h1>Book train tickets across India</h1>
         <p>Real timetables, live seat status and instant confirmation, with automatic RAC and waitlist upgrades.</p>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useAuth } from "./components/useAuth";
 import { api, auth } from "./lib/api";
@@ -34,10 +34,28 @@ export function App() {
     return () => clearInterval(t);
   }, [user, loc.pathname, refreshUnread]);
 
+  // Motion: the top bar gains a shadow once the page scrolls, and a thin progress bar sweeps across on every navigation.
+  const [scrolled, setScrolled] = useState(false);
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 4);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+  const [navs, setNavs] = useState(0);
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) { first.current = false; return; }
+    setNavs((n) => n + 1);
+  }, [loc.pathname]);
+  // Re-run the page entrance only when the section changes (/live -> /live/12951 keeps the page and its state).
+  const section = loc.pathname.split("/")[1] ?? "";
+
   return (
     <>
       <a className="skip" href="#main">Skip to content</a>
-      <header className="topbar">
+      {navs > 0 && <div key={navs} className="route-bar" aria-hidden />}
+      <header className={`topbar${scrolled ? " scrolled" : ""}`}>
         <Link to="/" className="brand" aria-label="RailFlow home">
           <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden><rect width="32" height="32" rx="9" fill="currentColor" /><path d="M9 21h14M11 24l-2 3M21 24l2 3M10 8h12a2 2 0 012 2v9a2 2 0 01-2 2H10a2 2 0 01-2-2v-9a2 2 0 012-2zM8 14h16" stroke="#fff" strokeWidth="2" fill="none" strokeLinecap="round" /></svg>
           RailFlow
@@ -68,6 +86,7 @@ export function App() {
         </div>
       </header>
       <main id="main">
+        <div className="page" key={section}>
         <Routes>
           <Route path="/" element={<SearchPage />} />
           <Route path="/book/:runId" element={<BookPage />} />
@@ -88,6 +107,7 @@ export function App() {
           <Route path="/inbox" element={<RequireAuth><InboxPage onRead={refreshUnread} /></RequireAuth>} />
           <Route path="*" element={<div className="narrow empty"><strong>Page not found</strong><Link to="/">Back to search</Link></div>} />
         </Routes>
+        </div>
       </main>
       <footer className="foot">
         <div className="cols">

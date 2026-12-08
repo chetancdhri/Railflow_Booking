@@ -226,7 +226,8 @@ input[aria-invalid="true"] { border-color: var(--bad); } input[aria-invalid="tru
 @keyframes shimmer { to { background-position: -200% 0; } }
 
 /* ---- sign in / sign up ---- */
-main:has(> .auth-shell) { max-width: none; padding: 0; display: flex; }
+main:has(.auth-shell) { max-width: none; padding: 0; display: flex; }
+.page:has(> .auth-shell) { display: flex; flex: 1; }
 .auth-shell { display: grid; grid-template-columns: 1.05fr 1fr; flex: 1; min-height: calc(100vh - var(--nav-h)); }
 .auth-aside { background: radial-gradient(800px 300px at 0% 100%, rgba(240, 140, 0, .25), transparent 60%), linear-gradient(160deg, #0b1f4d, #1d4aa6);
   color: #dbe5ff; padding: 56px 52px; display: flex; flex-direction: column; justify-content: center; gap: 22px; }
@@ -294,7 +295,163 @@ main:has(> .auth-shell) { max-width: none; padding: 0; display: flex; }
   .topbar { height: auto; flex-wrap: wrap; padding: 10px 16px; gap: 10px; } .topbar nav { order: 3; width: 100%; overflow-x: auto; height: 40px; }
   .auth-shell { grid-template-columns: 1fr; } .auth-aside { display: none; }
   .foot .cols { grid-template-columns: 1fr 1fr; }
-  .hero { padding: 28px 20px; } .hero h1 { font-size: 1.8rem; }
+  .hero { padding: 28px 20px 28px; } .hero h1 { font-size: 1.8rem; }
 }
 @media (max-width: 560px) { .tips, .quick { grid-template-columns: 1fr; } main { padding: 18px 14px 48px; } }
 @media print { .topbar, .foot, .row { display: none; } .ticket { box-shadow: none; } }
+
+/* =====================================================================
+   Motion. One easing family, short durations, transform/opacity only.
+   Entrances use fill-mode "backwards" so no transform is left behind on
+   elements that contain position:fixed dialogs or are position:sticky.
+   ===================================================================== */
+:root {
+  --ease-out: cubic-bezier(.16, 1, .3, 1);      /* expo-out: fast start, soft landing */
+  --ease-spring: cubic-bezier(.34, 1.56, .64, 1); /* slight overshoot for pops */
+  --dur-1: .16s; --dur-2: .28s; --dur-3: .55s;
+}
+html { scroll-behavior: smooth; }
+
+@keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+@keyframes rise-sm { from { opacity: 0; transform: translateY(6px); } }
+@keyframes fade { from { opacity: 0; } }
+@keyframes pop { 0% { transform: scale(.6); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+@keyframes scale-in { from { opacity: 0; transform: translateY(8px) scale(.96); } }
+@keyframes drop { from { opacity: 0; transform: translateY(-6px) scale(.98); } }
+@keyframes shake { 10%, 90% { transform: translateX(-1px); } 20%, 80% { transform: translateX(2px); } 30%, 50%, 70% { transform: translateX(-4px); } 40%, 60% { transform: translateX(4px); } }
+@keyframes ping { 0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, .55); } 100% { box-shadow: 0 0 0 7px rgba(16, 185, 129, 0); } }
+@keyframes drift-a { 50% { transform: translate(-60px, 30px) scale(1.15); } }
+@keyframes drift-b { 50% { transform: translate(50px, -24px) scale(.9); } }
+@keyframes ride { from { transform: translateX(-140px); } to { transform: translateX(calc(100vw + 40px)); } }
+@keyframes sleepers { to { background-position: -40px 0; } }
+@keyframes grow-x { from { transform: scaleX(0); } }
+@keyframes stripes { to { background-position: 28px 0; } }
+@keyframes route-bar { 0% { transform: scaleX(0); opacity: 1; } 70% { transform: scaleX(.85); opacity: 1; } 100% { transform: scaleX(1); opacity: 0; } }
+@keyframes glow-row { 0%, 100% { background: var(--brand-50); } 50% { background: #d6e3fb; } }
+@keyframes car-in { from { opacity: 0; transform: translateX(40px); } }
+@keyframes shine { from { transform: translateX(-120%) skewX(-20deg); } to { transform: translateX(220%) skewX(-20deg); } }
+@keyframes travel { from { left: 0; } to { left: calc(100% - 8px); } }
+
+/* page + route change */
+.page { animation: rise var(--dur-3) var(--ease-out) backwards; }
+.route-bar { position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 60; transform-origin: left; pointer-events: none;
+  background: linear-gradient(90deg, var(--brand), #3b82f6, var(--accent)); animation: route-bar .7s var(--ease-out) forwards; }
+
+/* top bar */
+.topbar { transition: box-shadow var(--dur-2), background var(--dur-2); }
+.topbar.scrolled { box-shadow: 0 6px 24px -12px rgba(15, 27, 51, .25); background: rgba(255, 255, 255, .97); }
+.topbar nav a { position: relative; border-bottom-color: transparent !important; transition: color var(--dur-1); }
+.topbar nav a::after { content: ""; position: absolute; left: 12px; right: 12px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--brand);
+  transform: scaleX(0); transition: transform var(--dur-2) var(--ease-out); }
+.topbar nav a:hover::after { transform: scaleX(.5); background: var(--line-2); }
+.topbar nav a.active::after { transform: scaleX(1); background: var(--brand); }
+.brand svg { transition: transform var(--dur-2) var(--ease-spring); } .brand:hover svg { transform: rotate(-8deg) scale(1.06); }
+.avatar { transition: box-shadow var(--dur-2); } .account:hover .avatar { box-shadow: 0 0 0 3px var(--brand-100); }
+.count { display: inline-block; animation: pop .4s var(--ease-spring) backwards; }
+
+/* buttons */
+.btn { transition: background var(--dur-1), border-color var(--dur-1), box-shadow var(--dur-2), transform var(--dur-2) var(--ease-out); position: relative; overflow: hidden; }
+.btn:hover:not(:disabled):not(.link) { transform: translateY(-1px); box-shadow: 0 6px 16px -8px rgba(15, 27, 51, .35); }
+.btn:active:not(:disabled) { transform: translateY(0) scale(.98); transition-duration: .06s; }
+.btn.primary::after, .btn.accent::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 40%; pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .28), transparent); transform: translateX(-120%) skewX(-20deg); }
+.btn.primary:hover:not(:disabled)::after, .btn.accent:hover:not(:disabled)::after { animation: shine .75s var(--ease-out); }
+.swap { transition: transform var(--dur-3) var(--ease-spring), background var(--dur-1); } .swap:hover { transform: rotate(180deg); }
+.input-group .reveal { transition: background var(--dur-1); }
+
+/* hero */
+.hero > .hero-fx { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+.hero .orb { position: absolute; border-radius: 50%; filter: blur(60px); opacity: .5; mix-blend-mode: screen; }
+.hero .o1 { width: 380px; height: 380px; right: -80px; top: -140px; background: rgba(255, 150, 20, .55); animation: drift-a 16s ease-in-out infinite; }
+.hero .o2 { width: 320px; height: 320px; left: 20%; bottom: -200px; background: rgba(59, 130, 246, .55); animation: drift-b 19s ease-in-out infinite; }
+.hero .track { position: absolute; left: 0; right: 0; bottom: 8px; height: 26px; }
+.hero { padding-bottom: 60px; }
+.hero .track::before { content: ""; position: absolute; left: 0; right: 0; bottom: 2px; height: 3px; opacity: .25;
+  background: repeating-linear-gradient(90deg, #fff 0 22px, transparent 22px 40px); animation: sleepers 1.2s linear infinite; }
+.hero .loco { position: absolute; bottom: 6px; left: 0; fill: rgba(255, 255, 255, .22); animation: ride 14s linear infinite; }
+.hero .eyebrow, .hero h1, .hero p, .hero .search-card, .hero .hero-stats { animation: rise .7s var(--ease-out) backwards; }
+.hero h1 { animation-delay: .06s; } .hero p { animation-delay: .12s; } .hero .search-card { animation-delay: .2s; } .hero .hero-stats { animation-delay: .3s; }
+.search-card { transition: box-shadow var(--dur-2); } .search-card:focus-within { box-shadow: 0 24px 60px -24px rgba(0, 0, 0, .55); }
+
+/* staggered entrances for cards and lists */
+.quick a, .tips > div, .train-card, .trip, .stat-grid > div, .live-head > div, .inbox li, .class-tile, .panel, .ticket, .empty {
+  animation: rise var(--dur-3) var(--ease-out) backwards; }
+.class-tile { animation-name: rise-sm; }
+:is(.quick a, .tips > div, .train-card, .trip, .stat-grid > div, .live-head > div, .inbox li, .class-tile, .panel):nth-child(2) { animation-delay: .05s; }
+:is(.quick a, .tips > div, .train-card, .trip, .stat-grid > div, .live-head > div, .inbox li, .class-tile, .panel):nth-child(3) { animation-delay: .1s; }
+:is(.quick a, .tips > div, .train-card, .trip, .stat-grid > div, .live-head > div, .inbox li, .class-tile, .panel):nth-child(4) { animation-delay: .15s; }
+:is(.quick a, .tips > div, .train-card, .trip, .stat-grid > div, .live-head > div, .inbox li, .class-tile, .panel):nth-child(5) { animation-delay: .2s; }
+:is(.quick a, .tips > div, .train-card, .trip, .stat-grid > div, .live-head > div, .inbox li, .class-tile, .panel):nth-child(6) { animation-delay: .25s; }
+:is(.quick a, .tips > div, .train-card, .trip, .stat-grid > div, .live-head > div, .inbox li, .class-tile, .panel):nth-child(n+7) { animation-delay: .3s; }
+.table tbody tr { animation: fade .4s var(--ease-out) backwards; }
+
+/* hover depth */
+.quick a, .tips > div, .train-card, .trip, .class-tile { transition: transform var(--dur-2) var(--ease-out), box-shadow var(--dur-2), border-color var(--dur-1), background var(--dur-1); }
+.quick a:hover, .trip:hover { transform: translateY(-3px); box-shadow: var(--shadow); }
+.tips > div:hover { transform: translateY(-3px); box-shadow: var(--shadow); }
+.tips .ico { transition: transform var(--dur-3) var(--ease-spring); } .tips > div:hover .ico { transform: scale(1.12) rotate(-6deg); }
+.train-card:hover { transform: translateY(-2px); box-shadow: 0 14px 34px -18px rgba(15, 27, 51, .35); }
+.class-tile:hover:not(:disabled):not(.static) { transform: translateY(-2px); box-shadow: 0 8px 18px -10px rgba(29, 63, 143, .45); }
+.quick a strong::after { content: "→"; margin-left: 6px; display: inline-block; opacity: 0; transform: translateX(-6px); transition: transform var(--dur-2) var(--ease-out), opacity var(--dur-2); color: var(--brand); }
+.quick a:hover strong::after { opacity: 1; transform: none; }
+
+/* a train dot travels the journey line while you hover a result */
+.timeline .line::after { content: ""; position: absolute; top: -5px; left: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--brand); opacity: 0;
+  box-shadow: 0 0 0 4px rgba(29, 63, 143, .15); transition: opacity var(--dur-2); }
+.train-card:hover .timeline .line::after { opacity: 1; animation: travel 1.8s var(--ease-out) infinite; }
+
+/* live signals */
+.chip.real::before { animation: ping 1.8s ease-out infinite; }
+.progress > i { transform-origin: left; animation: grow-x 1.1s var(--ease-out) backwards; position: relative; overflow: hidden;
+  background-image: linear-gradient(90deg, var(--brand), #3b82f6); }
+.progress > i::after { content: ""; position: absolute; inset: 0; opacity: .25; animation: stripes 1s linear infinite;
+  background: repeating-linear-gradient(45deg, #fff 0 7px, transparent 7px 14px); }
+.table tr.here td { animation: glow-row 2.4s ease-in-out infinite; }
+.table tr.here td:first-child { box-shadow: inset 3px 0 0 var(--brand); }
+.rake .car { animation: car-in .5s var(--ease-out) backwards; transition: transform var(--dur-2) var(--ease-out); }
+.rake .car:hover { transform: translateY(-3px); }
+.rake .car:nth-child(2) { animation-delay: .03s; } .rake .car:nth-child(3) { animation-delay: .06s; } .rake .car:nth-child(4) { animation-delay: .09s; }
+.rake .car:nth-child(5) { animation-delay: .12s; } .rake .car:nth-child(6) { animation-delay: .15s; } .rake .car:nth-child(7) { animation-delay: .18s; }
+.rake .car:nth-child(8) { animation-delay: .21s; } .rake .car:nth-child(9) { animation-delay: .24s; } .rake .car:nth-child(n+10) { animation-delay: .27s; }
+.days span { transition: background var(--dur-2), color var(--dur-2); }
+.tabs button { transition: background var(--dur-2), color var(--dur-1), box-shadow var(--dur-2); }
+
+/* forms, feedback, overlays */
+.alert { animation: rise-sm var(--dur-2) var(--ease-out) backwards; }
+.alert.error { animation: rise-sm var(--dur-2) var(--ease-out) backwards, shake .45s .1s ease-in-out; }
+.field .error-text { animation: rise-sm var(--dur-1) var(--ease-out) backwards; }
+.options { animation: drop var(--dur-1) var(--ease-out); transform-origin: top; }
+.options li { transition: background var(--dur-1); }
+.modal-backdrop { animation: fade var(--dur-2) ease-out; backdrop-filter: blur(3px); }
+.modal { animation: scale-in var(--dur-2) var(--ease-spring); }
+.strength i { transition: background var(--dur-2); }
+.seat { transition: transform var(--dur-1) var(--ease-out), background var(--dur-1), border-color var(--dur-1); }
+.seat.available:hover:not(:disabled) { transform: translateY(-1px); }
+.seat.selected { animation: pop .3s var(--ease-spring); }
+.class-tabs button { transition: border-color var(--dur-1), box-shadow var(--dur-2); }
+.inbox li { transition: box-shadow var(--dur-2); } .inbox li:hover { box-shadow: var(--shadow); }
+.skeleton { background: linear-gradient(100deg, #eceff5 30%, #f8f9fc 50%, #eceff5 70%); background-size: 200% 100%; animation: shimmer 1.3s ease-in-out infinite; }
+.foot a { transition: color var(--dur-1), transform var(--dur-2) var(--ease-out); } .foot a:hover { transform: translateX(3px); }
+
+/* sign in */
+.auth-aside { position: relative; overflow: hidden; }
+.auth-aside::before { content: ""; position: absolute; width: 420px; height: 420px; right: -160px; top: -120px; border-radius: 50%;
+  background: rgba(59, 130, 246, .35); filter: blur(60px); animation: drift-a 18s ease-in-out infinite; }
+.auth-aside > * { position: relative; animation: rise .7s var(--ease-out) backwards; }
+.auth-aside > *:nth-child(2) { animation-delay: .08s; } .auth-aside > *:nth-child(3) { animation-delay: .16s; }
+.auth-aside li { animation: rise-sm .5s var(--ease-out) backwards; }
+.auth-aside li:nth-child(1) { animation-delay: .25s; } .auth-aside li:nth-child(2) { animation-delay: .33s; }
+.auth-aside li:nth-child(3) { animation-delay: .41s; } .auth-aside li:nth-child(4) { animation-delay: .49s; }
+.auth-card { animation: scale-in .6s var(--ease-out) .05s backwards; }
+
+/* tickets */
+.ticket.status-confirmed { animation: scale-in .6s var(--ease-spring) backwards; }
+
+@media (max-width: 960px) { .swap:hover { transform: rotate(270deg); } .hero .track { display: none; } .hero { padding-bottom: 28px; } }
+
+/* Respect the OS "reduce motion" setting: keep state changes, drop movement. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; animation-delay: 0s !important;
+    transition-duration: .001ms !important; scroll-behavior: auto !important; }
+  .hero-fx, .route-bar { display: none; }
+}
