@@ -34,7 +34,7 @@ public class Train {
     @Column(nullable = false)
     private boolean active = true;
 
-    /** RAILFLOW (created by an admin) or RAILRADAR (imported from the live timetable). */
+    /** RAILFLOW (created by an admin) or RAILCORE (imported from the live timetable). */
     @Column(nullable = false, length = 20)
     private String source = "RAILFLOW";
 

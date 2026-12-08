@@ -120,19 +120,19 @@ spec:
       annotations:
         summary: A rotated refresh token was replayed
         description: Token theft detected; the session family was revoked. Investigate the user in the audit log.
-    - alert: RailRadarQuotaLow
-      expr: min(railflow_railradar_quota_remaining{window="month"}) >= 0 and min(railflow_railradar_quota_remaining{window="month"}) < 50
+    - alert: RailCoreQuotaLow
+      expr: min(railflow_railcore_quota_remaining{window="month"}) >= 0 and min(railflow_railcore_quota_remaining{window="month"}) < 50
       labels:
         severity: warning
       annotations:
-        summary: RailRadar monthly quota almost used up ({{ $value }} requests left)
+        summary: RailCore monthly quota almost used up ({{ $value }} requests left)
         description: Live timetables fall back to cached copies, then to RailFlow trains only. Upgrade the plan or raise cache TTLs.
-    - alert: RailRadarFailing
-      expr: sum(rate(railflow_railradar_requests_seconds_count{outcome="error"}[10m])) > 0 and sum(rate(railflow_railradar_requests_seconds_count{outcome="success"}[10m]))
+    - alert: RailCoreFailing
+      expr: sum(rate(railflow_railcore_requests_seconds_count{outcome="error"}[10m])) > 0 and sum(rate(railflow_railcore_requests_seconds_count{outcome="success"}[10m]))
         == 0
       for: 10m
       labels:
         severity: warning
       annotations:
-        summary: Every RailRadar request is failing
+        summary: Every RailCore request is failing
         description: Users are seeing stale or no live data. Check the API key (401/403) and the upstream status.

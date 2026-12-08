@@ -1,1 +1,0 @@
-{"success": true, "data": "BRC|Vadodara Jn\nHWH|Howrah Jn\nKOTA|Kota Jn\nMMCT|Mumbai Central\nNAD|Nagda Jn\nNDLS|New Delhi\nRTM|Ratlam Jn\nST|Surat\nSWM|Sawai Madhopur Jn\nBCT|Mumbai Central\nbad line\nx|", "meta": {"timestamp": "2026-12-08T10:09:12+05:30", "traceId": "d6807c28-860f-4baa-8798-e5c54327faa4", "source": "database", "executionTime": 3, "activeStationCount": 8672}}

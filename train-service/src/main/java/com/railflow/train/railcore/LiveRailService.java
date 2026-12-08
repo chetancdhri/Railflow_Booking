@@ -1,11 +1,13 @@
-package com.railflow.train.railradar;
+package com.railflow.train.railcore;
 
 import com.railflow.train.domain.RunStatus;
 import com.railflow.train.domain.Train;
 import com.railflow.train.domain.TrainRun;
 import com.railflow.train.dto.TrainDtos.UpdateRunStatusRequest;
-import com.railflow.train.railradar.RailRadarClient.Result;
-import com.railflow.train.railradar.RailRadarDtos.LiveStatus;
+import com.railflow.train.railcore.RailCoreClient.Result;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.railflow.train.railcore.RailCoreDtos.LiveSummary;
 import com.railflow.train.repository.TrainRepository;
 import com.railflow.train.repository.TrainRunRepository;
 import com.railflow.train.service.TrainAdminService;
@@ -25,18 +27,19 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class LiveRailService {
 
-    private final RailRadarClient railRadar;
-    private final RailRadarProperties props;
+    private final RailCoreClient railCore;
+    private final RailCoreProperties props;
     private final TrainRepository trains;
     private final TrainRunRepository runs;
     private final TrainAdminService admin;
+    private final ObjectMapper mapper;
 
-    public Result<LiveStatus> live(String number, LocalDate startDate) {
-        Result<LiveStatus> result = railRadar.live(number, startDate);
+    public Result<JsonNode> live(String number, LocalDate startDate) {
+        Result<JsonNode> result = railCore.live(number, startDate);
         if (!result.stale()) {
             try {
-                syncDelay(result.data());
-            } catch (RuntimeException e) {
+                syncDelay(mapper.treeToValue(result.data(), LiveSummary.class));
+            } catch (RuntimeException | com.fasterxml.jackson.core.JsonProcessingException e) {
                 // Never fail a read because the write-back did not work.
                 log.warn("Live delay sync for train {} failed: {}", number, e.toString());
             }
@@ -44,15 +47,15 @@ public class LiveRailService {
         return result;
     }
 
-    void syncDelay(LiveStatus live) {
-        if (live == null || live.startDate() == null || live.delayMinutes() == null || live.trainNumber() == null) {
+    void syncDelay(LiveSummary live) {
+        if (live == null || live.journeyDate() == null || live.delayMinutes() == null || live.trainNumber() == null) {
             return;
         }
         Optional<Train> train = trains.findByNumber(live.trainNumber());
-        if (train.isEmpty() || !"RAILRADAR".equals(train.get().getSource())) {
+        if (train.isEmpty() || !"RAILCORE".equals(train.get().getSource())) {
             return; // demo/admin trains are not the real train even when the number matches
         }
-        LocalDate date = LocalDate.parse(live.startDate());
+        LocalDate date = LocalDate.parse(live.journeyDate());
         Optional<TrainRun> run = runs.findByTrainIdAndRunDate(train.get().getId(), date);
         if (run.isEmpty() || run.get().getStatus() == RunStatus.CANCELLED) {
             return;
@@ -63,9 +66,12 @@ public class LiveRailService {
             return;
         }
         RunStatus status = delay > 0 ? RunStatus.DELAYED : RunStatus.SCHEDULED;
-        String where = live.currentLocation() == null ? "" : " near " + live.currentLocation().stationName();
+        if ("CANCELLED".equalsIgnoreCase(live.status())) {
+            return; // a cancellation is an operational decision for admins, not something to infer here
+        }
+        String where = live.currentStationName() == null ? "" : " near " + live.currentStationName();
         admin.updateStatus(run.get().getId(), new UpdateRunStatusRequest(status, delay,
-                "Live running status" + where + " (RailRadar)"));
+                "Live running status" + where + " (RailCore)"));
         log.info("Train {} run {}: live delay {}m (was {}m) published", live.trainNumber(), date, delay, stored);
     }
 }

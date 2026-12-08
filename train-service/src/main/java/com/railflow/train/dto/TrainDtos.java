@@ -30,12 +30,21 @@ public final class TrainDtos {
                                     StationDto from, StationDto to,
                                     LocalDateTime departureTime, LocalDateTime arrivalTime,
                                     long durationMinutes, int distanceKm, List<ClassAvailability> classes,
-                                    /* RAILFLOW, or RAILRADAR for a real train; runId is null until it is opened */
-                                    String source) {
+                                    /* RAILFLOW, or RAILCORE for a real train; runId is null until it is opened */
+                                    String source,
+                                    /* RailCore's per-class status and fare (real trains only; can be hours old) */
+                                    List<LiveClass> liveClasses) {
     }
 
-    /** Opens a real (RailRadar) train run for booking. runDate is the day the train leaves its origin. */
-    public record OpenRunRequest(@NotBlank @Size(max = 10) String trainNumber, @NotNull LocalDate runDate) {
+    public record LiveClass(String classCode, String status, String text, Integer fare, String updatedAt) {
+    }
+
+    /**
+     * Opens a real (RailCore) train run for booking. runDate is the day the train leaves its origin; with
+     * boardingStation, it is the day the passenger boards there instead and the origin date is worked out.
+     */
+    public record OpenRunRequest(@NotBlank @Size(max = 10) String trainNumber, @NotNull LocalDate runDate,
+                                 @Size(max = 10) String boardingStation) {
     }
 
     /** Live data with its age, so clients can say "as of 10:42" and flag cached copies. */

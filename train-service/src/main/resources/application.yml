@@ -33,16 +33,17 @@ spring:
     exclude: org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration
 
 railflow:
-  railradar:
-    # Live Indian Railways data. Without RAILRADAR_API_KEY the service runs on RailFlow data only.
-    enabled: ${RAILRADAR_ENABLED:true}
-    base-url: ${RAILRADAR_BASE_URL:https://api.railradar.in}
-    api-key: ${RAILRADAR_API_KEY:}
+  railcore:
+    # RailCore Indian Railways developer API. Without RAILCORE_API_KEY the service runs on RailFlow data only.
+    enabled: ${RAILCORE_ENABLED:true}
+    base-url: ${RAILCORE_BASE_URL:https://ir.railcore.tech/v1}
+    api-key: ${RAILCORE_API_KEY:}
     connect-timeout: 3s
-    read-timeout: 8s
-    monthly-budget: ${RAILRADAR_MONTHLY_BUDGET:450}     # keep under the plan's quota (free: 500/month)
-    per-minute-budget: ${RAILRADAR_PER_MINUTE_BUDGET:25} # plan limit: 30/minute
-    sync-stations-on-startup: ${RAILRADAR_SYNC_STATIONS:true}
+    read-timeout: 10s
+    monthly-budget: ${RAILCORE_MONTHLY_BUDGET:450}     # keep under the plan (Free: 500/month)
+    daily-budget: ${RAILCORE_DAILY_BUDGET:90}          # Free: 100/day; set 0 for the default on paid plans too
+    per-minute-budget: ${RAILCORE_PER_MINUTE_BUDGET:50} # Free: 60/minute
+    station-lookup: ${RAILCORE_STATION_LOOKUP:true}
     live-delay-sync-threshold-minutes: 5
   security:
     jwks-uri: ${JWKS_URI:http://localhost:8081/.well-known/jwks.json}

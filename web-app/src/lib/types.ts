@@ -3,10 +3,12 @@ export interface Station { id: number; code: string; name: string; city: string 
 export interface SearchClass { coachType: string; label: string; fare: number; totalSeats: number }
 export interface TrainResult {
   /** null for a real train whose run has not been opened for booking yet */
-  runId: number | null; source?: "RAILFLOW" | "RAILRADAR"; trainNumber: string; trainName: string; trainType: string; runDate: string;
+  runId: number | null; source?: "RAILFLOW" | "RAILCORE"; trainNumber: string; trainName: string; trainType: string; runDate: string;
   status: string; delayMinutes: number; from: Station; to: Station;
   departureTime: string; arrivalTime: string; durationMinutes: number; distanceKm: number;
   classes: SearchClass[];
+  /** RailCore's per-class status and fare for a real train (summary; can be hours old) */
+  liveClasses?: { classCode: string; status?: string | null; text?: string | null; fare?: number | null; updatedAt?: string | null }[];
 }
 
 export interface ClassAvailability {
@@ -48,39 +50,80 @@ export interface Notification {
 }
 export interface ApiErrorBody { status: number; code: string; message: string; fieldErrors?: Record<string, string> }
 
-/** Live data from RailRadar with its age. */
+/** Live data from RailCore with its age. */
 export interface LiveData<T> { data: T; asOf: string; stale: boolean; provider: string; notice?: string | null }
 export type LiveDataState = "FRESH" | "STALE" | "UNAVAILABLE" | "DISABLED";
 
-export interface LiveStop {
-  sequence: number; stationCode: string; stationName: string; halt: boolean; status: string; platform?: string;
-  scheduledArrival?: string; scheduledDeparture?: string; actualArrival?: string; actualDeparture?: string;
-  delayArrival?: number; delayDeparture?: number; provenance?: string;
+/* ---- RailCore (ir.railcore.tech) shapes: snake_case, passed through by train-service ---- */
+export interface RcLiveStop {
+  sequence: number; station_code: string; station_name: string; stop_type: "ORIGIN" | "HALT" | "PASSING" | "DESTINATION";
+  scheduled_arrival?: string; scheduled_departure?: string; eta?: string; etd?: string; timing_basis?: string;
+  actual_arrival?: string; actual_departure?: string; delay_arrival_minutes?: number; delay_departure_minutes?: number;
+  platform_number?: string; day?: number; distance_km?: number; is_stopping?: boolean;
+  has_arrived?: boolean; has_departed?: boolean; travelled?: boolean;
 }
-export interface LiveStatus {
-  trainNumber: string; trainName: string; startDate: string; lastUpdatedAt?: string; status: string; live: boolean;
-  trackingMode?: string; delayMinutes?: number;
-  currentLocation?: { stationCode: string; stationName: string; status: string; distanceFromOriginKm?: number; speedKmh?: number };
-  nextHalt?: { stationCode: string; stationName: string };
-  route: LiveStop[]; exceptions: unknown[];
+export interface RcLiveStatus {
+  train_number: string; train_name: string; journey_date: string; source_station_code: string; destination_station_code: string;
+  train_type_label?: string; status: string; status_text?: string; current_station_code?: string; current_station_name?: string;
+  next_station_code?: string; approaching_station_name?: string; progress_percent?: number; distance_covered_km?: number;
+  total_distance_km?: number; speed_kmph?: number; speed_basis?: string; delay_minutes?: number; eta_destination_at?: string;
+  last_reported_at?: string; confidence?: string;
+  cancellation?: { status: string; fully_cancelled: boolean; message?: string };
+  official_notice?: { reason?: string; message?: string };
+  next_stop?: RcLiveStop; stations?: RcLiveStop[];
 }
-export interface BoardTrain {
-  train: { number: string; name: string; type: string; source: string; destination: string };
-  stop: { arrival: string | null; departure: string | null; day: number; platform?: string; isHalt: boolean };
-  live: { type: string; startDate: string; expectedArrivalTime?: string; expectedDepartureTime?: string; delayMinutes?: number; departedAt?: string };
+export interface RcBoardTrain {
+  train_number: string; train_name: string; extended_train_name?: string; source_station_code?: string; destination_station_code?: string;
+  source_station_name?: string; destination_station_name?: string; train_type?: string;
+  scheduled_arrival?: string; scheduled_departure?: string; estimated_arrival?: string; estimated_departure?: string;
+  platform_number?: string; platform_basis?: string; arrival_delay_minutes?: number; departure_delay_minutes?: number;
+  start_date?: string; status: string; stop_type?: string; cancellation?: { status: string };
 }
-export interface StationBoard {
-  station: { code: string; name: string; city?: string }; window: { from: string; to: string }; count: number;
-  trains: BoardTrain[];
+export interface RcStationBoard {
+  station_code: string; window_hours: number; window: { from: string; to: string }; trains: RcBoardTrain[];
 }
-export interface IrctcPassenger {
-  passengerNumber: number; bookingStatus: string; currentStatus: string; coach?: string; berthNumber?: number;
-  berthCode?: string; isConfirmed: boolean; isRAC: boolean; isWaitlisted: boolean; isCancelled: boolean;
+export interface RcScheduleStop {
+  sequence: number; station_code: string; station_name: string; stop_type: string; arrival_time?: string; departure_time?: string;
+  halt_minutes?: number; day?: number; distance_km?: number; platform_number?: string; is_stop?: boolean;
 }
-export interface IrctcPnr {
-  pnrNumber: string;
-  train: { number: string; name: string; boardingPoint?: { code: string; name: string }; reservationUpto?: { code: string; name: string } };
-  journey: { date: string; class: string; quota: string; bookingFare?: string };
-  charting: { isPrepared: boolean; status: string };
-  passengers: IrctcPassenger[];
+export interface RcSchedule {
+  train_number: string; train_name: string; source_station_code: string; destination_station_code: string;
+  running_days?: string[]; classes?: string[]; total_duration_minutes?: number; distance_km?: number; pantry?: boolean;
+  rake_type?: string; stops: RcScheduleStop[];
+}
+export interface RcCoachSlot {
+  sequence: number; coach_name: string; class_code: string; class_name?: string; coach_type: string;
+  position_from_engine: number; is_locomotive: boolean;
+}
+export interface RcCoachPosition {
+  train_number: string; train_name?: string; train_type?: string; rake_type?: string; total_coaches?: number; formation?: string;
+  class_summary?: { class_code: string; class_name: string; coach_type: string; coaches: number }[];
+  reversal_stations?: { station_code: string; station_name: string }[];
+  coach_position: RcCoachSlot[];
+}
+export interface RcFareItem { class_code: string; fare: number; currency?: string }
+export interface RcFareSearch {
+  from_station_code: string; to_station_code: string; journey_date: string; quota: string;
+  trains: { train_number: string; fares: RcFareItem[] }[];
+}
+export interface RcUnreservedFare { from_station_code: string; to_station_code: string; routes?: { route: string; fare: number }[] }
+export interface RcAvailabilityDetail {
+  class_code: string; status: string; availability_text?: string; available_count?: number | null; waitlist_count?: number | null;
+  fare?: number | null; total_fare?: number | null; confirmation_probability?: unknown; last_updated_at?: string | null;
+}
+export interface RcAvailability { train_number: string; journey_date: string; quota: string; classes: RcAvailabilityDetail[] }
+export interface RcPnrPassenger {
+  passenger_number: number; booking_status?: string; current_status?: string; state?: string; coach?: string;
+  berth_number?: number; berth_type?: string;
+}
+export interface RcStationRef { station_code?: string; station_name?: string }
+export interface RcPnr {
+  pnr_number: string; train_number?: string; train_name?: string; journey_date?: string; from_station?: RcStationRef;
+  to_station?: RcStationRef; boarding_station?: RcStationRef; class_code?: string; quota?: string; chart_status?: string;
+  passengers: RcPnrPassenger[]; boarding_time?: string; arrival_time?: string; ticket_fare?: number; expected_platform?: string;
+  prediction?: { confirmation_probability?: number; label?: string; summary?: string };
+}
+export interface RcTrainHit {
+  train_number: string; train_name: string; display_name?: string; source_station_code?: string; destination_station_code?: string;
+  train_type?: string; running_days?: string[];
 }

@@ -57,8 +57,21 @@
   .tip { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border); border-radius: 7px; padding: 6px 9px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.12); white-space: nowrap; display: none; z-index: 3; }
   .tip b { font-variant-numeric: tabular-nums; }
   details summary { cursor: pointer; color: var(--text-secondary); font-size: 12px; margin-top: 8px; }
-  #login { max-width: 380px; margin: 80px auto; }
-  #login .row { flex-direction: column; align-items: stretch; }
+  #login { min-height: 100vh; display: grid; place-items: center; padding: 24px;
+    background: radial-gradient(700px 300px at 100% 0%, rgba(37, 125, 224, .18), transparent 60%), var(--surface-0); }
+  #login .card { width: min(400px, 100%); padding: 28px; border-radius: 14px; box-shadow: 0 20px 50px -24px rgba(0, 0, 0, .35); }
+  #login .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; margin-bottom: 18px; }
+  #login .brand span { width: 30px; height: 30px; border-radius: 8px; background: var(--series-1); color: #fff; display: grid; place-items: center; }
+  #login h2 { font-size: 20px; margin: 0 0 4px; }
+  #login form { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
+  #login label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+  #login input { padding: 10px 12px; font-size: 14px; }
+  #login input:focus { outline: none; border-color: var(--series-1); box-shadow: 0 0 0 3px rgba(37, 125, 224, .18); }
+  #login button[type=submit] { padding: 11px; font-size: 14px; margin-top: 4px; }
+  #login button[disabled] { opacity: .6; cursor: progress; }
+  #login details { font-size: 12px; }
+  .pw { position: relative; display: flex; } .pw input { flex: 1; padding-right: 64px; }
+  .pw button { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); background: none; border: 0; color: var(--series-1); font-size: 12px; padding: 4px 8px; }
   .msg { font-size: 13px; min-height: 18px; color: var(--text-secondary); }
   .msg.err { color: var(--critical); }
   .seatmap { display: grid; gap: 14px; }
@@ -75,16 +88,25 @@
 </head>
 <body>
 
-<section id="login" class="card">
-  <h2>RailFlow Admin</h2>
-  <p class="sub">Sign in with an ADMIN account (local default: admin@railflow.dev / Admin@12345)</p>
-  <form class="row" id="loginForm">
-    <input id="gw" value="http://localhost:8080" aria-label="Gateway URL">
-    <input id="email" type="email" value="admin@railflow.dev" aria-label="Email">
-    <input id="password" type="password" value="Admin@12345" aria-label="Password">
-    <button type="submit">Sign in</button>
-    <div class="msg" id="loginMsg"></div>
-  </form>
+<section id="login">
+  <div class="card">
+    <div class="brand"><span>🚆</span> RailFlow Admin</div>
+    <h2>Sign in</h2>
+    <p class="sub">Operations console. Only accounts with the ADMIN role can sign in.</p>
+    <form id="loginForm" novalidate>
+      <label>Email<input id="email" type="email" autocomplete="username" required placeholder="admin@railflow.dev"></label>
+      <label>Password
+        <span class="pw"><input id="password" type="password" autocomplete="current-password" required>
+          <button type="button" id="pwToggle" aria-label="Show password">Show</button></span>
+      </label>
+      <div class="msg" id="loginMsg" role="alert"></div>
+      <button type="submit" id="loginBtn">Sign in</button>
+      <details><summary>Connection settings</summary>
+        <label style="margin-top:8px">API gateway URL<input id="gw" value="http://localhost:8080"></label>
+        <p class="sub" style="margin:8px 0 0">Local demo admin: admin@railflow.dev (password in the README).</p>
+      </details>
+    </form>
+  </div>
 </section>
 
 <div id="app" class="hidden">
@@ -190,28 +212,52 @@ const num = (v) => Number(v || 0).toLocaleString('en-IN');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 async function api(path, opts = {}) {
-  const res = await fetch(state.gw + path, {
+  let res;
+  try {
+    res = await fetch(state.gw + path, {
     ...opts,
     headers: { 'Content-Type': 'application/json', ...(state.token ? { Authorization: 'Bearer ' + state.token } : {}), ...(opts.headers || {}) },
-  });
-  if (res.status === 401) { logout(); throw new Error('Session expired'); }
+    });
+  } catch {
+    throw new Error('Cannot reach the API gateway at ' + state.gw + '. Is RailFlow running?');
+  }
+  if (res.status === 401 && !opts.noSessionCheck) { logout(); throw new Error('Your session expired. Please sign in again.'); }
   const body = res.status === 204 ? null : await res.json().catch(() => null);
-  if (!res.ok) throw new Error(body?.message || res.statusText);
+  if (!res.ok) { const err = new Error(body?.message || res.statusText); err.code = body?.code; throw err; }
   return body;
 }
 
 // ---------------------------------------------------------------- auth
 $('gw').value = state.gw;
+$('pwToggle').onclick = () => {
+  const p = $('password'), show = p.type === 'password';
+  p.type = show ? 'text' : 'password';
+  $('pwToggle').textContent = show ? 'Hide' : 'Show';
+  $('pwToggle').setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+};
+const LOGIN_ERRORS = {
+  INVALID_CREDENTIALS: 'Email or password is incorrect.',
+  ACCOUNT_LOCKED: 'Too many failed attempts. The account is locked for 15 minutes.',
+};
 $('loginForm').onsubmit = async (e) => {
   e.preventDefault();
-  state.gw = $('gw').value.replace(/\/$/, '');
+  const email = $('email').value.trim(), password = $('password').value;
+  const msg = $('loginMsg');
+  if (!email || !password) { msg.textContent = 'Enter your email and password.'; msg.className = 'msg err'; return; }
+  state.gw = ($('gw').value.trim() || 'http://localhost:8080').replace(/\/$/, '');
+  $('loginBtn').disabled = true; $('loginBtn').textContent = 'Signing in…'; msg.textContent = ''; msg.className = 'msg';
   try {
-    const r = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ email: $('email').value, password: $('password').value }) });
-    if (r.user.role !== 'ADMIN') throw new Error('This account is not an admin');
+    const r = await api('/api/auth/login', { method: 'POST', noSessionCheck: true, body: JSON.stringify({ email, password }) });
+    if (r.user.role !== 'ADMIN') throw new Error('This account does not have admin access.');
     state.token = r.accessToken;
     localStorage.setItem('rf.token', state.token); localStorage.setItem('rf.gw', state.gw);
+    $('password').value = '';
     start();
-  } catch (err) { $('loginMsg').textContent = err.message; $('loginMsg').className = 'msg err'; }
+  } catch (err) {
+    msg.textContent = LOGIN_ERRORS[err.code] || err.message; msg.className = 'msg err';
+  } finally {
+    $('loginBtn').disabled = false; $('loginBtn').textContent = 'Sign in';
+  }
 };
 function logout() { localStorage.removeItem('rf.token'); state.token = null; $('app').classList.add('hidden'); $('login').classList.remove('hidden'); }
 $('logout').onclick = logout;

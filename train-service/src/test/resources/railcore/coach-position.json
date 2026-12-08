@@ -1,0 +1,12 @@
+{"success":true,"data":{"train_number":"12952","train_name":"Mumbai Rajdhani Express","train_type":"RAJDHANI","rake_type":"LHB","has_locomotive":true,"locomotives":1,"total_coaches":8,"formation":"ENG-EOG-H1-A1-A2-PC-B1-B2-B3-EOG","coach_position":[
+{"sequence":1,"coach_name":"ENG","class_code":"LOCO","class_name":"Locomotive","coach_type":"LOCOMOTIVE","position_from_engine":1,"is_locomotive":true,"locomotive_end":"FRONT"},
+{"sequence":2,"coach_name":"EOG","class_code":"EOG","class_name":"Generator car","coach_type":"POWER_CAR","position_from_engine":2,"is_locomotive":false},
+{"sequence":3,"coach_name":"H1","class_code":"1A","class_name":"First AC","coach_type":"RESERVED","position_from_engine":3,"is_locomotive":false},
+{"sequence":4,"coach_name":"A1","class_code":"2A","class_name":"Second AC","coach_type":"RESERVED","position_from_engine":4,"is_locomotive":false},
+{"sequence":5,"coach_name":"A2","class_code":"2A","class_name":"Second AC","coach_type":"RESERVED","position_from_engine":5,"is_locomotive":false},
+{"sequence":6,"coach_name":"PC","class_code":"PC","class_name":"Pantry car","coach_type":"PANTRY","position_from_engine":6,"is_locomotive":false},
+{"sequence":7,"coach_name":"B1","class_code":"3A","class_name":"Third AC","coach_type":"RESERVED","position_from_engine":7,"is_locomotive":false},
+{"sequence":8,"coach_name":"B2","class_code":"3A","class_name":"Third AC","coach_type":"RESERVED","position_from_engine":8,"is_locomotive":false},
+{"sequence":9,"coach_name":"B3","class_code":"3A","class_name":"Third AC","coach_type":"RESERVED","position_from_engine":9,"is_locomotive":false},
+{"sequence":10,"coach_name":"EOG","class_code":"EOG","class_name":"Generator car","coach_type":"POWER_CAR","position_from_engine":10,"is_locomotive":false}]},
+"meta":{"api_version":"v1"}}

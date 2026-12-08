@@ -19,7 +19,7 @@ OpenTelemetry · Jaeger · Prometheus · Grafana · Docker · Kubernetes (Kustom
 | **Payment security** | HMAC-verified checkout callbacks and webhooks (Razorpay adapter + sandbox); partial refunds accumulate and are capped |
 | **Zero-trust auth** | RS256 tokens signed only by auth-service, verified everywhere via JWKS; brute-force lockout; append-only audit log |
 | **One trace per request, across Kafka** | OpenTelemetry context is persisted in the outbox row and restored by the relay, so gateway → booking → Kafka → payment/notification/analytics is one trace |
-| **Real Indian Railways data, on a tiny quota** | ~13k real stations, every real direct train in search, real timetables and coach rakes on booking, live running status and station boards from the RailRadar API — behind a two-age cache, single-flight, a Redis-wide request budget and a circuit breaker, so 500 requests/month serve the whole product |
+| **Real Indian Railways data, on a tiny quota** | Every real train in search with class status and fares, real timetables and coach rakes on booking, live running status, station boards, train info, fare comparison and PNR from the RailCore API — behind a two-age cache, single-flight, a Redis-wide request budget (month, day and minute) and a circuit breaker, so a 500-requests/month plan serves the whole product |
 | **Production operations** | Probes, HPA, PDB, NetworkPolicy, rate limiting, circuit breakers, Grafana dashboard, 13 Prometheus alerts |
 
 | Passenger app: live seat map over SSE | Ticket with waitlist status |
@@ -28,9 +28,11 @@ OpenTelemetry · Jaeger · Prometheus · Grafana · Docker · Kubernetes (Kustom
 | **One booking = one trace across 5 services (Jaeger)** | **Grafana overview (RED + business + security)** |
 | ![Jaeger trace spanning the gateway, booking, Kafka relay, payment, notification and analytics](docs/jaeger-trace.png) | ![Grafana dashboard](docs/grafana-overview.png) |
 
-| **Real trains in search (RailRadar timetable)** | **Live running status of a real train** |
+| **Real trains in search, with Indian Railways class status (RailCore)** | **Live running status of a real train** |
 |---|---|
-| ![Search showing real Indian Railways trains](docs/web-real-search.png) | ![Live running status with per-halt delays](docs/web-live-status.png) |
+| ![Search showing a real Indian Railways train with per-class status and fares](docs/web-real-search.png) | ![Live running status with progress, delay and per-station times](docs/web-live-status.png) |
+| **Train info: timetable and coach position** | **Sign in** |
+| ![Train timetable, running days and the coach order from the engine](docs/web-train-info.png) | ![Sign-in page](docs/web-login.png) |
 
 ![Admin dashboard: KPIs, revenue trends, bookings, train operations and the live SSE seat map](docs/dashboard.png)
 
@@ -143,21 +145,31 @@ Web app development: `cd web-app && npm install && npm run dev` (Vite on :5173, 
 
 ### Real Indian Railways data (optional)
 
-RailFlow works on its own demo network. With a [RailRadar](https://railradar.in/docs) API key it also uses real data:
+RailFlow works on its own demo network. With a [RailCore](https://railcore.tech/developers) API key (Indian Railways developer API, `https://ir.railcore.tech/v1`) it also uses real data:
 
 ```bash
-echo 'RAILRADAR_API_KEY=your-key' >> .env     # .env is git-ignored; never commit the key
+echo 'RAILCORE_API_KEY=your-key' >> .env     # .env is git-ignored; never commit the key
 make up
 ```
 
-| With a key | Without |
-|---|---|
-| Station autocomplete over all ~13k stations (one request, synced at startup) | Demo stations only |
-| Search lists every real direct train; the first booking of one imports its timetable and rake (`POST /api/trains/open-run`) | Demo trains (`RF101`–`RF104`) only |
-| `/live/:train` running status, `/board/:station` arrivals & departures; real delays update the RailFlow run and notify booked passengers | — |
-| IRCTC PNR, seat and fare lookups (paid RailRadar plans only; the free plan answers *plan upgrade required*, shown as such) | — |
+Create the key at railcore.tech (Dashboard → Developer → API keys). It is read only by train-service and sent as the `X-RailCore-Key` header; it never reaches the browser.
 
-The free plan allows 500 requests a month, so every upstream call is cached (timetables 7 days, live status 3 minutes, stale copies served on errors) and capped by a cluster-wide budget (`RAILRADAR_MONTHLY_BUDGET`, default 450). Admins can see the quota at `GET /api/rail/status`. Seats on real trains are sold by RailFlow with sandbox payments: no real IRCTC ticket is issued. Data © RailRadar, which is independent of IRCTC and Indian Railways.
+| Feature (web page) | RailCore endpoint | Plan |
+|---|---|---|
+| Real trains in search, with Indian Railways' class status and fare (`/`) | `/routes/trains` | all |
+| Book any real train: its timetable and real coach rake are imported once (`POST /api/trains/open-run`) | `/trains/{n}/schedule`, `/trains/{n}/coach-position` | all |
+| Station autocomplete beyond the demo stations (looked up once per query, then stored) | `/stations/search` | all |
+| Live running status: position, delay, speed, ETA at every station (`/live/:train`) | `/trains/{n}/live` | all |
+| Station board: arrivals, departures, platforms (`/board/:station`) | `/stations/{code}/live` | all |
+| Train info: timetable, running days, classes, coach position (`/trains/:train`) | `/trains/search`, `/trains/{n}`, `…/schedule`, `…/coach-position` | all |
+| Fares: compare every train on a route, unreserved (UTS) fare (`/fares`) | `/fares/search`, `/fares/estimate`, `/fares/unreserved` | all |
+| Live seat availability and the 14-day calendar (`/fares` → Seat availability) | `/availability/seats`, `/availability/calendar`, `/availability/classes` | Starter+ |
+| Indian Railways PNR status with confirmation chance (`/pnr`) | `/pnr/{pnr}` | Starter+ |
+| Chart status and post-chart vacant berths (API only) | `/charts/status`, `/charts/vacant-berths` | Scale+ |
+
+Endpoints outside your plan answer *plan upgrade required*; RailFlow shows that plainly and does not ask again for 6 hours. Real delays read from live status update the RailFlow run and notify booked passengers.
+
+The free plan allows 500 requests a month, 100 a day and 60 a minute, so every upstream call is cached (timetables 7 days, route searches 6 hours, live status and boards 2 minutes; stale copies are served on errors) and capped by a cluster-wide budget: `RAILCORE_MONTHLY_BUDGET` (default 450), `RAILCORE_DAILY_BUDGET` (90) and `RAILCORE_PER_MINUTE_BUDGET` (50). Raise them on a paid plan. Admins can see usage at `GET /api/rail/status`. Seats on real trains are sold by RailFlow with sandbox payments: no real IRCTC ticket is issued. Data from RailCore, which is independent of IRCTC and Indian Railways.
 
 ### Run the tests
 

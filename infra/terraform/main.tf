@@ -212,10 +212,10 @@ resource "aws_secretsmanager_secret_version" "jwt_signing" {
   secret_string = jsonencode({ JWT_PRIVATE_KEY = tls_private_key.jwt.private_key_pem_pkcs8 })
 }
 
-# RailRadar API key for train-service. The value is set out-of-band (console/CLI) so it never enters Terraform
-# state; the External Secrets operator syncs it into the railflow-railradar Kubernetes secret.
-resource "aws_secretsmanager_secret" "railradar" {
-  name = "railflow/${var.environment}/railradar"
+# RailCore API key for train-service. The value is set out-of-band (console/CLI) so it never enters Terraform
+# state; the External Secrets operator syncs it into the railflow-railcore Kubernetes secret.
+resource "aws_secretsmanager_secret" "railcore" {
+  name = "railflow/${var.environment}/railcore"
 }
 
 resource "aws_secretsmanager_secret" "app" {

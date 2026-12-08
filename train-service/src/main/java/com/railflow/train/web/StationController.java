@@ -4,6 +4,7 @@ import com.railflow.common.web.ApiException;
 import com.railflow.train.domain.Station;
 import com.railflow.train.dto.TrainDtos.CreateStationRequest;
 import com.railflow.train.dto.TrainDtos.StationDto;
+import com.railflow.train.railcore.StationLookupService;
 import com.railflow.train.repository.StationRepository;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -22,6 +23,7 @@ import org.springframework.web.bind.annotation.*;
 public class StationController {
 
     private final StationRepository stations;
+    private final StationLookupService lookup;
 
     @GetMapping
     public List<StationDto> search(@RequestParam(defaultValue = "") String q) {
@@ -30,11 +32,21 @@ public class StationController {
         if (query.length() > 50) {
             query = query.substring(0, 50);
         }
-        // With the full directory synced (~13k rows) an empty query must not load the whole table.
+        // The table grows with every RailCore lookup: an empty query must not load all of it.
         List<Station> result = query.isEmpty()
                 ? stations.findAll(PageRequest.of(0, 50, Sort.by("name"))).getContent()
                 : stations.search(query);
+        // Only signed-in users can spend upstream quota: autocomplete is a public endpoint.
+        if (!query.isEmpty() && signedIn() && lookup.shouldLookUp(query, result.size()) && lookup.lookUp(query) > 0) {
+            result = stations.search(query);
+        }
         return result.stream().map(s -> new StationDto(s.getId(), s.getCode(), s.getName(), s.getCity())).toList();
+    }
+
+    private static boolean signedIn() {
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        return auth != null && auth.isAuthenticated()
+                && !(auth instanceof org.springframework.security.authentication.AnonymousAuthenticationToken);
     }
 
     @PreAuthorize("hasRole('ADMIN')")

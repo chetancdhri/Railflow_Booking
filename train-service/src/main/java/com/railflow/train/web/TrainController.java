@@ -2,8 +2,8 @@ package com.railflow.train.web;
 
 import com.railflow.common.web.ApiException;
 import com.railflow.train.dto.TrainDtos.*;
-import com.railflow.train.railradar.JourneySearchService;
-import com.railflow.train.railradar.TrainImportService;
+import com.railflow.train.railcore.JourneySearchService;
+import com.railflow.train.railcore.TrainImportService;
 import com.railflow.train.service.TrainAdminService;
 import com.railflow.train.service.TrainSearchService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -33,7 +33,7 @@ public class TrainController {
     private final TrainImportService importer;
 
     @Operation(summary = "Search trains between two stations on a date",
-            description = "RailFlow runs plus real direct trains from the RailRadar timetable. Header X-Live-Data "
+            description = "RailFlow runs plus real direct trains from the RailCore timetable. Header X-Live-Data "
                     + "says whether the real timetable was FRESH, STALE (cached copy), UNAVAILABLE or DISABLED.")
     @GetMapping("/search")
     public ResponseEntity<List<TrainSearchResult>> search(@RequestParam @NotBlank String from,
@@ -50,7 +50,7 @@ public class TrainController {
     @Operation(summary = "Open a real train's run for booking (imports its timetable on first use)")
     @PostMapping("/open-run")
     public RunDto openRun(@Valid @RequestBody OpenRunRequest request) {
-        return importer.ensureRun(request.trainNumber(), request.runDate());
+        return importer.ensureRun(request.trainNumber(), request.runDate(), request.boardingStation());
     }
 
     @Operation(summary = "Journey details for a run segment (used by booking-service)")

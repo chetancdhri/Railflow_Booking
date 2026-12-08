@@ -1,4 +1,4 @@
-package com.railflow.train.railradar;
+package com.railflow.train.railcore;
 
 import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -22,7 +22,7 @@ import org.springframework.stereotype.Component;
  */
 @Slf4j
 @Component
-public class RailRadarCache {
+public class RailCoreCache {
 
     private final StringRedisTemplate redis;
     private final ObjectMapper mapper;
@@ -30,11 +30,11 @@ public class RailRadarCache {
     private final Clock clock;
 
     @org.springframework.beans.factory.annotation.Autowired
-    public RailRadarCache(StringRedisTemplate redis, ObjectMapper mapper, MeterRegistry meters) {
+    public RailCoreCache(StringRedisTemplate redis, ObjectMapper mapper, MeterRegistry meters) {
         this(redis, mapper, meters, Clock.systemUTC());
     }
 
-    RailRadarCache(StringRedisTemplate redis, ObjectMapper mapper, MeterRegistry meters, Clock clock) {
+    RailCoreCache(StringRedisTemplate redis, ObjectMapper mapper, MeterRegistry meters, Clock clock) {
         this.redis = redis;
         this.mapper = mapper;
         this.meters = meters;
@@ -58,7 +58,7 @@ public class RailRadarCache {
             return Optional.of(new Entry<>(value, fetchedAt, fresh));
         } catch (Exception e) {
             // A corrupt or incompatible entry (e.g. after a DTO change) is a miss, never an error.
-            log.debug("RailRadar cache read failed for {}: {}", key, e.toString());
+            log.debug("RailCore cache read failed for {}: {}", key, e.toString());
             return Optional.empty();
         }
     }
@@ -67,14 +67,14 @@ public class RailRadarCache {
         try {
             redis.opsForValue().set(redisKey(key), clock.millis() + "|" + mapper.writeValueAsString(value), staleFor);
         } catch (Exception e) {
-            log.warn("RailRadar cache write failed for {}: {}", key, e.toString());
+            log.warn("RailCore cache write failed for {}: {}", key, e.toString());
         }
     }
 
     /** Remembers that the current plan does not include an endpoint (cluster-wide, expires on its own). */
     public void lockPlan(String endpoint, Duration ttl) {
         try {
-            redis.opsForValue().set("rr:plan-locked:" + endpoint, "1", ttl);
+            redis.opsForValue().set("rc:plan-locked:" + endpoint, "1", ttl);
         } catch (RuntimeException e) {
             log.debug("Could not record plan lock for {}: {}", endpoint, e.toString());
         }
@@ -82,17 +82,17 @@ public class RailRadarCache {
 
     public boolean isPlanLocked(String endpoint) {
         try {
-            return Boolean.TRUE.equals(redis.hasKey("rr:plan-locked:" + endpoint));
+            return Boolean.TRUE.equals(redis.hasKey("rc:plan-locked:" + endpoint));
         } catch (RuntimeException e) {
             return false;
         }
     }
 
     public void count(String endpoint, String result) {
-        meters.counter("railflow.railradar.cache", "endpoint", endpoint, "result", result).increment();
+        meters.counter("railflow.railcore.cache", "endpoint", endpoint, "result", result).increment();
     }
 
     private static String redisKey(String key) {
-        return "rr:c:" + key;
+        return "rc:c:" + key;
     }
 }

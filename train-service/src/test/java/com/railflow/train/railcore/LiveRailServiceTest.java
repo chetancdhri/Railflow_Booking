@@ -1,4 +1,4 @@
-package com.railflow.train.railradar;
+package com.railflow.train.railcore;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -8,13 +8,11 @@ import com.railflow.train.domain.RunStatus;
 import com.railflow.train.domain.Train;
 import com.railflow.train.domain.TrainRun;
 import com.railflow.train.dto.TrainDtos.UpdateRunStatusRequest;
-import com.railflow.train.railradar.RailRadarDtos.LiveLocation;
-import com.railflow.train.railradar.RailRadarDtos.LiveStatus;
+import com.railflow.train.railcore.RailCoreDtos.LiveSummary;
 import com.railflow.train.repository.TrainRepository;
 import com.railflow.train.repository.TrainRunRepository;
 import com.railflow.train.service.TrainAdminService;
 import java.time.LocalDate;
-import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -31,11 +29,12 @@ class LiveRailServiceTest {
 
     @BeforeEach
     void setUp() {
-        var props = new RailRadarProperties(true, null, "k", null, null, 0, 0, false, 5);
-        service = new LiveRailService(mock(RailRadarClient.class), props, trains, runs, admin);
+        var props = new RailCoreProperties(true, null, "k", null, null, 0, 0, 0, false, 5);
+        service = new LiveRailService(mock(RailCoreClient.class), props, trains, runs, admin,
+                TimetableMapperTest.MAPPER);
         train.setId(7L);
         train.setNumber("12952");
-        train.setSource("RAILRADAR");
+        train.setSource("RAILCORE");
         run.setId(42L);
         run.setTrain(train);
         run.setRunDate(LocalDate.of(2026, 12, 8));
@@ -43,9 +42,16 @@ class LiveRailServiceTest {
         when(runs.findByTrainIdAndRunDate(7L, LocalDate.of(2026, 12, 8))).thenReturn(Optional.of(run));
     }
 
-    static LiveStatus live(int delay) {
-        return new LiveStatus("12952", "Rajdhani", "2026-12-08", null, "running", true, "real-time", delay,
-                new LiveLocation("KOTA", "Kota Jn", "departed", 470.0, 98.0), null, List.of(), List.of());
+    static LiveSummary live(int delay) {
+        return new LiveSummary("12952", "2026-12-08", "RUNNING", "Running late", delay, "KOTA", "Kota Jn");
+    }
+
+    @Test
+    void readsTheFieldsItNeedsFromARealShapedLiveAnswer() throws Exception {
+        LiveSummary s = TimetableMapperTest.fixture("live.json", LiveSummary.class);
+        org.assertj.core.api.Assertions.assertThat(s.journeyDate()).isEqualTo("2026-12-08");
+        org.assertj.core.api.Assertions.assertThat(s.delayMinutes()).isEqualTo(22);
+        org.assertj.core.api.Assertions.assertThat(s.currentStationName()).isEqualTo("Kota Junction");
     }
 
     @Test
@@ -77,7 +83,7 @@ class LiveRailServiceTest {
     void demoTrainsAndCancelledRunsAreNeverTouched() {
         train.setSource("RAILFLOW");
         service.syncDelay(live(90));
-        train.setSource("RAILRADAR");
+        train.setSource("RAILCORE");
         run.setStatus(RunStatus.CANCELLED);
         service.syncDelay(live(90));
         verify(admin, never()).updateStatus(any(), any());

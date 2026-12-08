@@ -6,6 +6,8 @@ import { useAuth } from "../components/useAuth";
 import { api, ApiError, CLASS_NAMES, date, duration, getWithHeader, inr, post, time } from "../lib/api";
 import type { Availability, LiveDataState, Station, TrainResult } from "../lib/types";
 
+const LIVE_BADGE: Record<string, string> = { AVAILABLE: "badge-ok", RAC: "badge-rac", WAITLIST: "badge-wl", REGRET: "badge-bad", NOT_AVAILABLE: "badge-bad", TRAIN_CANCELLED: "badge-bad" };
+
 const today = () => new Date(Date.now() + 86400000).toISOString().slice(0, 10);
 
 export function SearchPage() {
@@ -44,8 +46,9 @@ export function SearchPage() {
   return (
     <>
       <section className="hero">
-        <h1>Where to next?</h1>
-        <p>Live seat availability, instant confirmation, automatic waitlist upgrades.</p>
+        <span className="eyebrow">Indian Railways reservations</span>
+        <h1>Book train tickets across India</h1>
+        <p>Real timetables, live seat status and instant confirmation, with automatic RAC and waitlist upgrades.</p>
         <form className="search-card" onSubmit={submit}>
           <StationInput label="From" value={from} onChange={setFrom} />
           <button type="button" className="swap" aria-label="Swap stations" onClick={() => { setFrom(to); setTo(from); }}>⇄</button>
@@ -54,9 +57,22 @@ export function SearchPage() {
             <label htmlFor="date">Date</label>
             <input id="date" type="date" value={day} min={new Date().toISOString().slice(0, 10)} onChange={(e) => setDay(e.target.value)} />
           </div>
-          <button className="btn primary big" type="submit">Search trains</button>
+          <button className="btn accent big" type="submit">Search trains</button>
         </form>
+        <div className="hero-stats">
+          <div><strong>Every real train</strong>timetables & running status</div>
+          <div><strong>10-minute seat hold</strong>never double-booked</div>
+          <div><strong>Instant refunds</strong>on cancellation</div>
+        </div>
       </section>
+      {!results && !loading && (
+        <nav className="quick" aria-label="Live railway tools">
+          <Link to="/live"><strong>Live train status</strong><span>Where is my train and how late?</span></Link>
+          <Link to="/board"><strong>Station board</strong><span>Arrivals, departures and platforms</span></Link>
+          <Link to="/trains"><strong>Train info</strong><span>Timetable and coach position</span></Link>
+          <Link to="/pnr"><strong>PNR status</strong><span>RailFlow and Indian Railways tickets</span></Link>
+        </nav>
+      )}
 
       {error && <div className="alert error" role="alert">{error}</div>}
       {loading && <div className="skeleton-list">{[1, 2, 3].map((i) => <div key={i} className="skeleton" />)}</div>}
@@ -66,7 +82,7 @@ export function SearchPage() {
           <LiveDataNote state={liveState} />
           {results.length === 0 && <p className="muted">No direct trains on this date. Try another day.</p>}
           {results.map((r) => r.runId == null
-            ? <RealTrainCard key={`rr-${r.trainNumber}`} r={r} onOpened={(runId) =>
+            ? <RealTrainCard key={`rc-${r.trainNumber}-${r.from.code}`} r={r} onOpened={(runId) =>
                 navigate(`/book/${runId}?from=${r.from.code}&to=${r.to.code}`)} />
             : <TrainCard key={r.runId} r={r} onPick={(cls) =>
                 navigate(`/book/${r.runId}?from=${r.from.code}&to=${r.to.code}&cls=${cls}`)} />)}
@@ -74,9 +90,9 @@ export function SearchPage() {
       )}
       {!results && !loading && (
         <section className="tips">
-          <div><strong>Never double-booked</strong><span>Seats are held atomically for 10 minutes while you pay.</span></div>
-          <div><strong>RAC & waitlist</strong><span>Full train? Join the queue and get upgraded automatically on cancellations.</span></div>
-          <div><strong>Instant refunds</strong><span>Cancel online; refunds follow the published policy.</span></div>
+          <div><span className="ico" aria-hidden>⏱</span><strong>Never double-booked</strong><span>Seats are held atomically for 10 minutes while you pay.</span></div>
+          <div><span className="ico" aria-hidden>↑</span><strong>RAC & waitlist</strong><span>Full train? Join the queue and get upgraded automatically on cancellations.</span></div>
+          <div><span className="ico" aria-hidden>₹</span><strong>Instant refunds</strong><span>Cancel online; refunds follow the published policy.</span></div>
         </section>
       )}
     </>
@@ -95,7 +111,7 @@ function TrainCard({ r, onPick }: { r: TrainResult; onPick: (cls: string) => voi
         <div>
           <h3>{r.trainName} <span className="muted">#{r.trainNumber}</span></h3>
           <span className="chip">{r.trainType}</span>
-          {r.source === "RAILRADAR" && <Link className="chip real" to={`/live/${r.trainNumber}?date=${r.runDate}`} title="Real Indian Railways train · live running status">Real train · live status</Link>}
+          {r.source === "RAILCORE" && <Link className="chip real" to={`/live/${r.trainNumber}?date=${r.runDate}`} title="Real Indian Railways train · live running status">Real train · live status</Link>}
           {r.delayMinutes > 0 && <span className="chip warn">Delayed {r.delayMinutes} min</span>}
           {cancelled && <span className="chip bad">Cancelled</span>}
         </div>
@@ -128,7 +144,7 @@ function LiveDataNote({ state }: { state: LiveDataState | null }) {
   return null;
 }
 
-/** A real train from the RailRadar timetable that has no RailFlow run yet: opening it imports the timetable once. */
+/** A real train from the RailCore timetable that has no RailFlow run yet: opening it imports the timetable once. */
 function RealTrainCard({ r, onOpened }: { r: TrainResult; onOpened: (runId: number) => void }) {
   const user = useAuth();
   const navigate = useNavigate();
@@ -139,7 +155,8 @@ function RealTrainCard({ r, onOpened }: { r: TrainResult; onOpened: (runId: numb
     setBusy(true);
     setError(null);
     try {
-      const run = await post<{ runId: number }>("/api/trains/open-run", { trainNumber: r.trainNumber, runDate: r.runDate });
+      // runDate is the boarding date here; the server works out the day the train left its origin.
+      const run = await post<{ runId: number }>("/api/trains/open-run", { trainNumber: r.trainNumber, runDate: r.runDate, boardingStation: r.from.code });
       onOpened(run.runId);
     } catch (e) {
       setError((e as ApiError).message);
@@ -161,9 +178,20 @@ function RealTrainCard({ r, onOpened }: { r: TrainResult; onOpened: (runId: numb
         <div className="line"><span>{duration(r.durationMinutes)} · {r.distanceKm} km</span></div>
         <div className="right"><strong>{time(r.arrivalTime)}</strong><span>{r.to.code} · {date(r.arrivalTime)}</span></div>
       </div>
+      {r.liveClasses && r.liveClasses.length > 0 && (
+        <div className="classes">
+          {r.liveClasses.map((c) => (
+            <div key={c.classCode} className="class-tile static" title={c.updatedAt ? `Indian Railways status, read ${new Date(c.updatedAt).toLocaleString("en-IN")}` : undefined}>
+              <span className="cls">{c.classCode}<small>{CLASS_NAMES[c.classCode] ?? ""}</small></span>
+              <span className="fare">{c.fare != null ? inr(c.fare) : ""}</span>
+              {c.status && <span className={`badge ${LIVE_BADGE[c.status] ?? "badge-loading"}`}>{c.text || c.status}</span>}
+            </div>
+          ))}
+        </div>
+      )}
       <div className="real-open">
-        <span className="muted small">Real timetable from Indian Railways data. Seats are sold by RailFlow (demo payments).</span>
-        <button className="btn primary" onClick={open} disabled={busy}>{busy ? "Opening…" : user ? "See classes & seats" : "Log in to book"}</button>
+        <span className="muted small">Real Indian Railways train{r.liveClasses?.some((c) => c.status) ? " · status shown is Indian Railways' (can be hours old)" : ""}. Seats are sold by RailFlow (demo payments).</span>
+        <button className="btn primary" onClick={open} disabled={busy}>{busy ? "Opening…" : user ? "See classes & seats" : "Sign in to book"}</button>
       </div>
       {error && <div className="alert error" role="alert">{error}</div>}
     </article>

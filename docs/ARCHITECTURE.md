@@ -152,31 +152,32 @@ Browsers subscribe over SSE (`/api/availability/runs/{id}/stream`). A client can
 | **Dashboards** | Grafana is provisioned with Prometheus and Jaeger datasources and a RailFlow overview dashboard: business KPIs, booking funnel, RED per service, seat-hold latency percentiles, messaging, security and resources. |
 | **Alerts** | 13 rules (`infra/docker/alerts.yml`, mirrored to a `PrometheusRule`): service down, 5xx > 2%, seat-hold p95 > 800 ms, circuit breaker open, DB pool saturation, **outbox lag > 60 s**, Kafka listener errors, payment failure spike, forged payment signatures, paid-but-failed bookings, brute force, lockout spike, **refresh-token reuse**. Each description says what to check first. |
 
-## 7a. Real railway data (RailRadar integration)
+## 7a. Real railway data (RailCore integration)
 
-train-service fronts the RailRadar v1 API with an anti-corruption layer (`railradar/`), so the rest of the platform never sees the upstream's shapes.
+train-service fronts the RailCore Indian Railways developer API (`https://ir.railcore.tech/v1`) with an anti-corruption layer (`railcore/`), so the rest of the platform never sees the upstream's shapes. Responses that are only displayed (live status, boards, PNR, fares) are passed through in RailCore's own snake_case inside a `LiveData` envelope with their fetch time; the ones RailFlow computes with (route trains, timetables, rakes, the live delay) are read into typed records with a tolerant reader.
 
 **Using a 500-requests-a-month quota for a whole product.** Every call goes through:
 
-1. **Input validation**: a malformed station, train, class or PNR is rejected locally instead of spending a request on a guaranteed 400.
-2. **Two-age cache in Redis**: one entry per key with its fetch time. Younger than *fresh* → served. Older → refetched, but kept for a long *stale* period and served if the upstream fails (stale-if-error), flagged `stale: true` with its `asOf` time. TTLs follow how fast data changes: station directory 30 d, trains-between and timetables 7 d, seats 30 min, live status and boards 3 min.
+1. **Input validation**: a malformed station, train, class, quota or PNR is rejected locally instead of spending a request on a guaranteed 400.
+2. **Two-age cache in Redis**: one entry per key with its fetch time. Younger than *fresh* → served. Older → refetched, but kept for a long *stale* period and served if the upstream fails (stale-if-error), flagged `stale: true` with its `asOf` time. TTLs follow how fast data changes: station lookups 30 d, timetables 7 d, rakes 3 d, route searches 6 h, fares 12 h, seats 15 min, live status and boards 2 min.
 3. **Single-flight**: concurrent misses for one key share one in-flight request.
-4. **Cluster-wide budget**: a Lua script checks and increments a monthly and a per-minute counter atomically, so N replicas can never overshoot. It refuses before the request is sent.
-5. **Circuit breaker** (Resilience4j): 5xx, 401/403 and timeouts count. Client errors and local budget refusals do not; they say nothing about upstream health.
-6. **Feature gating**: a *plan upgrade required* answer is remembered for 6 h, so a free key doesn't pay a request to hear "no" again.
+4. **Cluster-wide budget**: a Lua script checks the monthly, daily and per-minute counters and increments all three by the request's cost (vacant berths cost 3) atomically, so N replicas can never overshoot. It refuses before the request is sent.
+5. **Circuit breaker** (Resilience4j): 5xx, 401, 402/429 and timeouts count. Client errors and local budget refusals do not; they say nothing about upstream health.
+6. **Feature gating**: a `PLAN_ENDPOINT_DISABLED` / `SCOPE_MISSING` answer is remembered for 6 h, so a key on a smaller plan doesn't pay a request to hear "no" again.
 
-Request count, outcome, latency, cache hit/miss/stale, RailFlow's budget and the upstream's own `X-RateLimit-Remaining-*` are exported. Two alerts cover a low quota and a failing upstream.
+Request count, outcome, latency, cache hit/miss/stale, RailFlow's budget and the upstream's own `X-RailCore-Credits-Remaining` / `X-RailCore-RateLimit-Remaining` are exported. Two alerts cover a low quota and a failing upstream.
 
 **How real trains become bookable.**
 
-- **Search.** It merges the local runs with RailRadar's trains-between. That query is date-independent, so one cached request serves every date; run days are filtered locally, and the run date is the travel date minus (boarding day − 1).
-- **Opening a train.** A real train becomes bookable through `POST /api/trains/open-run`. It imports the halts as minute offsets from the origin, using the upstream day counter so overnight journeys stay monotonic. It builds the rake from the real `coachPosition` (H1/A1/B1/BE1/S1/C1…) and stores the run days.
+- **Search.** It merges the local runs with RailCore's `/routes/trains` for the date (one cached request per route and date; RailCore applies running days and matches stations of the same city). Each real train carries RailCore's per-class status and fare summary.
+- **Opening a train.** A real train becomes bookable through `POST /api/trains/open-run` with the boarding station and date. It imports the halts from `/trains/{n}/schedule` as minute offsets from the origin (the day counter keeps overnight journeys monotonic; pass-through points are skipped), builds the rake from the RESERVED coaches of `/trains/{n}/coach-position` (falling back to a standard rake from the class list), and works the origin date out from the boarding station's day offset.
 - **After the first import.** Later dates of that train cost no upstream request. Concurrent imports serialise on a transaction-scoped advisory lock.
-- **Demo numbers.** The demo network moved to an `RF` number series, so it never collides with a real train number.
+- **Stations.** RailCore has no bulk station export, so autocomplete stays a local index; a signed-in user's query with too few local matches is looked up once (`/stations/search`) and the results are stored.
+- **Demo numbers.** The demo network uses an `RF` number series, so it never collides with a real train number.
 
 **Live delays feed the saga.** Someone may read the live status of an imported train. If its delay differs from the stored one by ≥ 5 min, the run is updated through the normal admin path, which emits `RUN_DELAYED` through the outbox, and notification-service tells every booked passenger. This piggybacks on reads people already make, so it costs no extra requests.
 
-**Security of the key.** It is read from `RAILRADAR_API_KEY` and sent only as an `Authorization` header from the server; it is never logged, returned or sent to browsers. In Kubernetes it is a secret of its own (`railflow-railradar`, from Secrets Manager via External Secrets) mounted only by train-service. `/api/rail/**` needs a signed-in user and has its own tight per-user gateway rate limit.
+**Security of the key.** It is read from `RAILCORE_API_KEY` and sent only as the `X-RailCore-Key` header from the server; it is never logged, returned or sent to browsers. In Kubernetes it is a secret of its own (`railflow-railcore`, from Secrets Manager via External Secrets) mounted only by train-service. `/api/rail/**` needs a signed-in user and has its own tight per-user gateway rate limit.
 
 ## 8. Scaling & failure modes
 
@@ -190,7 +191,7 @@ Request count, outcome, latency, cache hit/miss/stale, RailFlow's budget and the
 | Poison message | 3–5 retries → DLT, partition keeps flowing |
 | SMTP down | In-app notification stored, email marked FAILED; consumer not blocked |
 | Payment webhook before browser callback (or never) | Webhook is the source of truth; both paths idempotent |
-| RailRadar down, slow or out of quota | Stale cached copies are served with their age; search falls back to RailFlow trains (`X-Live-Data: UNAVAILABLE`); booking imported trains is unaffected |
+| RailCore down, slow or out of quota | Stale cached copies are served with their age; search falls back to RailFlow trains (`X-Live-Data: UNAVAILABLE`); booking imported trains is unaffected |
 | Pod termination | Graceful shutdown + 10 s preStop drain, PDB, maxUnavailable 0 |
 
 **Scaling levers:** stateless services behind HPA (booking and gateway 3→20). Kafka partitions bound consumer parallelism. Redis Cluster shards by run hash tag. Read replicas serve availability and history reads. `seat_allocations` and `bookings` are range-partitioned by journey month (the exclusion constraint stays per partition because `train_run_id` maps to one date), and analytics runs on its own database.

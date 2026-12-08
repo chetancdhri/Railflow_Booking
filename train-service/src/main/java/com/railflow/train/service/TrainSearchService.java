@@ -53,7 +53,7 @@ public class TrainSearchService {
                         train.getTrainType(), runDate, run.getStatus(), run.getDelayMinutes(),
                         Mappers.station(board.getStation()), Mappers.station(alight.getStation()),
                         departure, arrival, Duration.between(departure, arrival).toMinutes(), distance,
-                        classes(train, distance), train.getSource()));
+                        classes(train, distance), train.getSource(), List.of()));
             });
         }
         results.sort(Comparator.comparing(TrainSearchResult::departureTime));

@@ -1,0 +1,8 @@
+{"success":true,"data":{"train_number":"12952","train_name":"Mumbai Rajdhani Express","source_station_code":"NDLS","destination_station_code":"MMCT","running_days":["MON","TUE","WED","THU","FRI","SAT","SUN"],"classes":["1A","2A","3A"],"total_duration_minutes":935,"distance_km":1386,"pantry":true,"rake_type":"LHB","stops":[
+{"sequence":1,"station_code":"NDLS","station_name":"New Delhi","stop_type":"ORIGIN","notes":{"arrival":"Starts at New Delhi: departs only, no arrival"},"departure_time":"16:55","halt_minutes":0,"day":1,"distance_km":0,"platform_number":"3","is_stop":true},
+{"sequence":2,"station_code":"NZM","station_name":"Hazrat Nizamuddin","stop_type":"PASSING","arrival_time":"17:08","departure_time":"17:08","halt_minutes":0,"day":1,"distance_km":7.4,"is_stop":false},
+{"sequence":3,"station_code":"KOTA","station_name":"Kota Junction","stop_type":"HALT","arrival_time":"21:40","departure_time":"21:50","halt_minutes":10,"day":1,"distance_km":465,"platform_number":"1","is_stop":true},
+{"sequence":4,"station_code":"RTM","station_name":"Ratlam Junction","stop_type":"HALT","arrival_time":"00:45","departure_time":"00:48","halt_minutes":3,"day":2,"distance_km":732,"is_stop":true},
+{"sequence":5,"station_code":"BRC","station_name":"Vadodara Junction","stop_type":"HALT","arrival_time":"03:46","departure_time":"03:56","halt_minutes":10,"day":2,"distance_km":993,"is_stop":true},
+{"sequence":6,"station_code":"MMCT","station_name":"Mumbai Central","stop_type":"DESTINATION","notes":{"departure":"Ends at Mumbai Central: arrives only, no departure"},"arrival_time":"08:30","halt_minutes":0,"day":2,"distance_km":1386,"platform_number":"4","is_stop":true}]},
+"meta":{"api_version":"v1","request_id":"req_test","timestamp":"2026-12-08T10:00:00+05:30"}}

@@ -12,6 +12,8 @@ import { PnrPage } from "./pages/PnrPage";
 import { SearchPage } from "./pages/SearchPage";
 import { TicketPage } from "./pages/TicketPage";
 import { TripsPage } from "./pages/TripsPage";
+import { TrainInfoPage } from "./pages/TrainInfoPage";
+import { FaresPage } from "./pages/FaresPage";
 
 function RequireAuth({ children }: { children: JSX.Element }) {
   const user = useAuth();
@@ -37,13 +39,15 @@ export function App() {
       <a className="skip" href="#main">Skip to content</a>
       <header className="topbar">
         <Link to="/" className="brand" aria-label="RailFlow home">
-          <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden><rect width="32" height="32" rx="8" fill="currentColor" /><path d="M9 21h14M11 24l-2 3M21 24l2 3M10 8h12a2 2 0 012 2v9a2 2 0 01-2 2H10a2 2 0 01-2-2v-9a2 2 0 012-2zM8 14h16" stroke="#fff" strokeWidth="2" fill="none" strokeLinecap="round" /></svg>
+          <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden><rect width="32" height="32" rx="9" fill="currentColor" /><path d="M9 21h14M11 24l-2 3M21 24l2 3M10 8h12a2 2 0 012 2v9a2 2 0 01-2 2H10a2 2 0 01-2-2v-9a2 2 0 012-2zM8 14h16" stroke="#fff" strokeWidth="2" fill="none" strokeLinecap="round" /></svg>
           RailFlow
         </Link>
-        <nav>
-          <NavLink to="/" end>Book</NavLink>
+        <nav aria-label="Main">
+          <NavLink to="/" end>Book tickets</NavLink>
           <NavLink to="/live">Live status</NavLink>
-          <NavLink to="/board">Stations</NavLink>
+          <NavLink to="/board">Station board</NavLink>
+          <NavLink to="/trains">Train info</NavLink>
+          <NavLink to="/fares">Fares</NavLink>
           <NavLink to="/pnr">PNR status</NavLink>
           {user && <NavLink to="/bookings">My trips</NavLink>}
           {user && <NavLink to="/inbox">Inbox{unread > 0 && <span className="count" aria-label={`${unread} unread`}>{unread}</span>}</NavLink>}
@@ -51,13 +55,14 @@ export function App() {
         <div className="account">
           {user ? (
             <>
-              <span className="muted small">{user.fullName}</span>
-              <button className="btn ghost small" onClick={() => auth.logout()}>Log out</button>
+              <span className="avatar" aria-hidden>{initials(user.fullName)}</span>
+              <span className="who small"><b>{user.fullName}</b><small>{user.email}</small></span>
+              <button className="btn ghost small" onClick={() => auth.logout()}>Sign out</button>
             </>
           ) : (
             <>
-              <Link className="btn ghost small" to="/login">Log in</Link>
-              <Link className="btn primary small" to="/register">Sign up</Link>
+              <Link className="btn ghost small" to="/login">Sign in</Link>
+              <Link className="btn primary small" to="/register">Create account</Link>
             </>
           )}
         </div>
@@ -68,6 +73,9 @@ export function App() {
           <Route path="/book/:runId" element={<BookPage />} />
           <Route path="/login" element={<AuthPage mode="login" />} />
           <Route path="/register" element={<AuthPage mode="register" />} />
+          <Route path="/trains" element={<RequireAuth><TrainInfoPage /></RequireAuth>} />
+          <Route path="/trains/:number" element={<RequireAuth><TrainInfoPage /></RequireAuth>} />
+          <Route path="/fares" element={<RequireAuth><FaresPage /></RequireAuth>} />
           <Route path="/pnr" element={<PnrPage />} />
           <Route path="/live" element={<RequireAuth><LiveStatusPage /></RequireAuth>} />
           <Route path="/live/:number" element={<RequireAuth><LiveStatusPage /></RequireAuth>} />
@@ -78,10 +86,25 @@ export function App() {
           <Route path="/bookings/:id" element={<RequireAuth><TicketPage /></RequireAuth>} />
           <Route path="/bookings/:id/pay" element={<RequireAuth><CheckoutPage /></RequireAuth>} />
           <Route path="/inbox" element={<RequireAuth><InboxPage onRead={refreshUnread} /></RequireAuth>} />
-          <Route path="*" element={<p className="narrow">Page not found. <Link to="/">Go home</Link></p>} />
+          <Route path="*" element={<div className="narrow empty"><strong>Page not found</strong><Link to="/">Back to search</Link></div>} />
         </Routes>
       </main>
-      <footer className="foot muted small">RailFlow · distributed railway reservations · real timetables & live running status by RailRadar · demo payments</footer>
+      <footer className="foot">
+        <div className="cols">
+          <div>
+            <strong>RailFlow</strong>
+            Distributed railway reservations: atomic seat holds, RAC and waitlist with automatic upgrades, instant refunds.
+          </div>
+          <div><strong>Travel</strong><Link to="/">Book tickets</Link><Link to="/pnr">PNR status</Link><Link to="/bookings">My trips</Link></div>
+          <div><strong>Live data</strong><Link to="/live">Running status</Link><Link to="/board">Station board</Link><Link to="/trains">Train info</Link><Link to="/fares">Fares</Link></div>
+          <div><strong>Account</strong>{user ? <><Link to="/inbox">Inbox</Link><a href="#" onClick={(e) => { e.preventDefault(); auth.logout(); }}>Sign out</a></> : <><Link to="/login">Sign in</Link><Link to="/register">Create account</Link></>}</div>
+        </div>
+        <div className="legal">Real timetables, live running status, fares and PNR data by RailCore, an independent service not affiliated with IRCTC or Indian Railways. Payments on this site are simulated.</div>
+      </footer>
     </>
   );
+}
+
+function initials(name: string) {
+  return name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("") || "?";
 }

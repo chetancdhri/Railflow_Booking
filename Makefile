@@ -1,4 +1,4 @@
-.PHONY: build test keys up down logs smoke k8s-keys k8s-railradar k8s-local clean
+.PHONY: build test keys up down logs smoke k8s-keys k8s-railcore k8s-local clean
 
 build:            ## Compile, test and package all services
 	mvn -B -DskipTests package
@@ -29,9 +29,9 @@ k8s-keys:         ## Generate the auth-service signing key for the local k8s ove
 	@test -f infra/k8s/overlays/local/jwt-private.pem || \
 	  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out infra/k8s/overlays/local/jwt-private.pem
 
-k8s-railradar:    ## Store RAILRADAR_API_KEY (from your shell) as a secret only train-service mounts
-	@test -n "$$RAILRADAR_API_KEY" || (echo "export RAILRADAR_API_KEY first" && exit 1)
-	kubectl create secret generic railflow-railradar --from-literal=RAILRADAR_API_KEY="$$RAILRADAR_API_KEY" \
+k8s-railcore:    ## Store RAILCORE_API_KEY (from your shell) as a secret only train-service mounts
+	@test -n "$$RAILCORE_API_KEY" || (echo "export RAILCORE_API_KEY first" && exit 1)
+	kubectl create secret generic railflow-railcore --from-literal=RAILCORE_API_KEY="$$RAILCORE_API_KEY" \
 	  --dry-run=client -o yaml | kubectl apply -f -
 
 k8s-local: k8s-keys ## Deploy to kind/minikube (images must be loaded into the cluster)

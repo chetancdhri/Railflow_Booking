@@ -43,7 +43,8 @@ export const auth = {
   async logout() {
     const rt = localStorage.getItem(REFRESH_KEY);
     auth.clear();
-    if (rt) await fetch("/api/auth/logout", { method: "POST", headers: json, body: JSON.stringify({ refreshToken: rt }) });
+    // Best effort: the local session is already gone even if the server cannot be told.
+    if (rt) await fetch("/api/auth/logout", { method: "POST", headers: json, body: JSON.stringify({ refreshToken: rt }) }).catch(() => {});
   },
 };
 
@@ -68,13 +69,25 @@ async function refresh(): Promise<boolean> {
   return refreshing;
 }
 
+/** Sign-in endpoints answer 401 for a wrong password: that must never trigger a token refresh and retry. */
+const isAuthCall = (path: string) => /^\/api\/auth\/(login|register|refresh|logout)\b/.test(path);
+
+async function send(path: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(path, init);
+  } catch {
+    throw new ApiError(0, "NETWORK_ERROR", "We couldn't reach RailFlow. Check your connection and try again.");
+  }
+}
+
 export async function api<T>(path: string, init: RequestInit & { idempotencyKey?: string } = {}, retried = false): Promise<T> {
-  if (!accessToken && !retried && localStorage.getItem(REFRESH_KEY)) await refresh();
+  const authCall = isAuthCall(path);
+  if (!authCall && !accessToken && !retried && localStorage.getItem(REFRESH_KEY)) await refresh();
   const headers: Record<string, string> = { ...json, ...(init.headers as Record<string, string>) };
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
   if (init.idempotencyKey) headers["Idempotency-Key"] = init.idempotencyKey;
-  const res = await fetch(path, { ...init, headers });
-  if (res.status === 401 && !retried && (await refresh())) return api<T>(path, init, true);
+  const res = await send(path, { ...init, headers });
+  if (res.status === 401 && !authCall && !retried && (await refresh())) return api<T>(path, init, true);
   if (!res.ok) {
     let body: Partial<ApiErrorBody> = {};
     try {
@@ -90,7 +103,8 @@ export async function api<T>(path: string, init: RequestInit & { idempotencyKey?
 
 /** GET that also returns one response header (search reports the state of the live timetable in X-Live-Data). */
 export async function getWithHeader<T>(path: string, header: string): Promise<{ body: T; header: string | null }> {
-  const res = await fetch(path, { headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {} });
+  if (!accessToken && localStorage.getItem(REFRESH_KEY)) await refresh();
+  const res = await send(path, { headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {} });
   if (!res.ok) {
     let b: Partial<ApiErrorBody> = {};
     try { b = await res.json(); } catch { /* non-JSON */ }
@@ -118,4 +132,11 @@ export const date = (iso: string) => new Date(iso).toLocaleDateString("en-IN", {
 export const duration = (min: number) => `${Math.floor(min / 60)}h ${String(min % 60).padStart(2, "0")}m`;
 export const CLASS_NAMES: Record<string, string> = {
   SL: "Sleeper", AC3: "AC 3 Tier", AC2: "AC 2 Tier", AC1: "AC First Class", CC: "AC Chair Car",
+  "1A": "AC First Class", "2A": "AC 2 Tier", "3A": "AC 3 Tier", "3E": "AC 3 Economy", EC: "Executive Chair Car",
+  "2S": "Second Sitting", GS: "General", GEN: "General", FC: "First Class",
 };
+/** RailCore class code for a RailFlow coach type, and back. */
+export const RAILCORE_CLASS: Record<string, string> = { AC1: "1A", AC2: "2A", AC3: "3A", SL: "SL", CC: "CC" };
+export const DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
+/** HH:mm from "HH:mm" or an ISO timestamp with offset (shown in IST). */
+export const hhmm = (v?: string | null) => (!v ? "—" : v.length <= 5 ? v : istTime(v));
