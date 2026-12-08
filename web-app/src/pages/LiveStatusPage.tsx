@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { liveError, LiveMeta } from "../components/LiveMeta";
+import { LiveTrack } from "../components/LiveTrack";
 import { api, ApiError, hhmm } from "../lib/api";
 import type { LiveData, RcLiveStatus, RcLiveStop } from "../lib/types";
 
@@ -81,7 +82,7 @@ export function LiveStatusPage() {
               <small className="muted">expected {hhmm(s.next_stop.eta)}{s.next_stop.platform_number ? ` · Pf ${s.next_stop.platform_number}` : ""}</small></div>}
             {s.eta_destination_at && <div><span>Arrives {s.destination_station_code}</span><strong>{hhmm(s.eta_destination_at)}</strong></div>}
           </div>
-          {s.progress_percent != null && (
+          {(s.stations ?? []).some((r) => r.distance_km != null) ? <LiveTrack s={s} /> : s.progress_percent != null && (
             <div>
               <div className="progress" aria-label={`${Math.round(s.progress_percent)}% of the route covered`}><i style={{ width: `${Math.min(100, s.progress_percent)}%` }} /></div>
               <p className="muted small" style={{ margin: 0 }}>{Math.round(s.distance_covered_km ?? 0)} of {Math.round(s.total_distance_km ?? 0)} km covered</p>
@@ -97,7 +98,7 @@ export function LiveStatusPage() {
               <tbody>
                 {stations.map((r) => (
                   <tr key={r.sequence} className={r.station_code === s.current_station_code ? "here" : r.stop_type === "PASSING" ? "passing" : r.has_departed ? "passed" : ""}>
-                    <td>{r.station_name} <span className="muted small">{r.station_code}{r.day && r.day > 1 ? ` · day ${r.day}` : ""}</span></td>
+                    <td>{r.station_code === s.current_station_code && <span className="here-train" aria-label="Train is here" />}{r.station_name} <span className="muted small">{r.station_code}{r.day && r.day > 1 ? ` · day ${r.day}` : ""}</span></td>
                     <td>{r.platform_number ?? "—"}</td>
                     <td><Times sched={r.scheduled_arrival} actual={r.eta} /></td>
                     <td><Times sched={r.scheduled_departure} actual={r.etd} /></td>

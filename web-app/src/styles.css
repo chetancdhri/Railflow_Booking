@@ -455,3 +455,63 @@ html { scroll-behavior: smooth; }
     transition-duration: .001ms !important; scroll-behavior: auto !important; }
   .hero-fx, .route-bar { display: none; }
 }
+
+/* ---- live route map (LiveTrack) ---- */
+@keyframes lt-bob { 50% { transform: translateY(-1px); } }
+@keyframes lt-spin { to { transform: rotate(360deg); } }
+@keyframes lt-flow { to { background-position: 24px 0; } }
+@keyframes lt-line { 0% { transform: translateX(14px); opacity: 0; } 30% { opacity: 1; } 100% { transform: translateX(-26px); opacity: 0; } }
+@keyframes lt-ping { 0% { transform: translate(-50%, -50%) scale(.4); opacity: .55; } 100% { transform: translate(-50%, -50%) scale(2.4); opacity: 0; } }
+@keyframes lt-lamp { 50% { opacity: .35; } }
+@keyframes lt-next { 0%, 100% { box-shadow: 0 0 0 0 rgba(240, 140, 0, .5); } 50% { box-shadow: 0 0 0 6px rgba(240, 140, 0, 0); } }
+.lt { margin: 18px 0 6px; padding: 22px 0 0; background: linear-gradient(180deg, #f8fafc, #fff); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.lt figcaption { padding: 8px 16px 12px; }
+.lt-est { color: var(--brand); }
+.lt-inner { position: relative; height: 128px; margin: 0 70px; }
+.lt-rail, .lt-fill { position: absolute; left: 0; top: 62px; height: 6px; border-radius: 3px; }
+.lt-rail { right: 0; background: repeating-linear-gradient(90deg, #cbd5e1 0 10px, #e2e8f0 10px 14px); }
+.lt-fill { background: repeating-linear-gradient(90deg, var(--brand) 0 16px, #3b6fd8 16px 24px); background-size: 24px 6px;
+  transition: width 1.6s var(--ease-out); box-shadow: 0 0 10px rgba(29, 63, 143, .35); }
+.lt-running .lt-fill { animation: lt-flow .6s linear infinite; }
+.lt-node { position: absolute; top: 65px; width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 2px solid var(--line-2);
+  transform: translate(-50%, -50%); transition: background .4s, border-color .4s; z-index: 1; }
+.lt-node.passed { background: var(--brand); border-color: var(--brand); }
+.lt-node.next { border-color: var(--accent); background: #fff; animation: lt-next 1.6s ease-in-out infinite; }
+.lt-node.here { width: 16px; height: 16px; border-width: 3px; }
+.lt-train { position: absolute; top: 16px; z-index: 2; transition: left 1.6s var(--ease-out); }
+.lt-body { position: absolute; right: -2px; top: 14px; display: flex; align-items: center; }
+.lt-body svg { display: block; filter: drop-shadow(0 4px 6px rgba(15, 27, 51, .25)); }
+.lt-car { animation: lt-bob .45s ease-in-out infinite; }
+.lt-car .coach { fill: #fff; stroke: var(--brand); stroke-width: 1.5; }
+.lt-car .loco { fill: var(--brand); }
+.lt-car .win { fill: #bcd0f5; } .lt-car .loco + .win path { fill: #bcd0f5; }
+.lt-car .stripe { fill: var(--accent); }
+.lt-car .lamp { fill: #fde68a; animation: lt-lamp 1.2s ease-in-out infinite; }
+.wheel circle { fill: #0f1b33; } .wheel path { stroke: #94a3b8; stroke-width: 1.2; }
+.lt-running .wheel { animation: lt-spin .5s linear infinite; }
+.lt-lines { position: absolute; right: 100%; top: 6px; width: 30px; height: 20px; }
+.lt-lines i { position: absolute; right: 0; height: 2px; border-radius: 2px; background: var(--brand); opacity: 0; }
+.lt-lines i:nth-child(1) { top: 2px; width: 18px; } .lt-lines i:nth-child(2) { top: 9px; width: 26px; } .lt-lines i:nth-child(3) { top: 16px; width: 14px; }
+.lt-running .lt-lines i { animation: lt-line .9s linear infinite; }
+.lt-running .lt-lines i:nth-child(2) { animation-delay: .3s; } .lt-running .lt-lines i:nth-child(3) { animation-delay: .6s; }
+.lt-ping { position: absolute; left: 0; top: 49px; width: 18px; height: 18px; border-radius: 50%; background: rgba(29, 63, 143, .35); }
+.lt-running .lt-ping, .lt-halted .lt-ping { animation: lt-ping 1.8s ease-out infinite; }
+.lt-bubble { position: absolute; bottom: -8px; left: -66px; transform: translateX(-50%) translateY(-100%); white-space: nowrap; background: var(--ink); color: #fff;
+  font-size: .72rem; font-weight: 600; padding: 3px 9px; border-radius: 999px; box-shadow: var(--shadow); }
+.lt-bubble::after { content: ""; position: absolute; left: 50%; bottom: -4px; width: 8px; height: 8px; background: var(--ink); transform: translateX(-50%) rotate(45deg); }
+.lt-bubble .late { color: #fca5a5; }
+.lt-label { position: absolute; top: 80px; transform: translateX(-50%); text-align: center; line-height: 1.1; animation: rise-sm .5s var(--ease-out) .4s backwards; }
+.lt-label.row2 { top: 104px; }
+.lt-label b { display: block; font-size: .78rem; } .lt-label small { color: var(--muted); font-size: .7rem; }
+.lt-label.next b { color: var(--accent-600); }
+/* states */
+.lt-halted .lt-car, .lt-idle .lt-car, .lt-done .lt-car, .lt-cancelled .lt-car { animation: none; }
+.lt-done .lt-fill { background: var(--ok); box-shadow: none; } .lt-done .lt-node.passed { background: var(--ok); border-color: var(--ok); }
+.lt-cancelled .lt-body { filter: grayscale(1); opacity: .55; } .lt-cancelled .lt-rail { background: repeating-linear-gradient(90deg, #fca5a5 0 10px, transparent 10px 16px); }
+.lt-cancelled .lt-fill { background: #cbd5e1; box-shadow: none; } .lt-cancelled .lt-car .lamp { animation: none; fill: #94a3b8; }
+.lt-idle .lt-car .lamp { animation: lt-lamp 2.4s ease-in-out infinite; }
+/* train marker in the route table */
+.here-train { display: inline-block; width: 18px; height: 10px; margin-right: 8px; vertical-align: 0; border-radius: 3px 6px 2px 2px; background: var(--brand);
+  box-shadow: 4px 0 0 -1px var(--accent) inset; animation: lt-bob .45s ease-in-out infinite; }
+@media (max-width: 560px) { .lt-inner { margin: 0 46px; } .lt-body svg { width: 96px; height: 25px; } .lt-bubble { left: -48px; } }
+@media (prefers-reduced-motion: reduce) { .lt-fill, .lt-train { transition: none !important; } }
