@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # Runtime image for any RailFlow service. Build jars first:  mvn -DskipTests package
 #   docker build --build-arg MODULE=booking-service -t railflow/booking-service .
 FROM eclipse-temurin:21-jre-alpine AS layers
