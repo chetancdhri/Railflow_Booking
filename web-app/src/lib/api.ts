@@ -88,12 +88,32 @@ export async function api<T>(path: string, init: RequestInit & { idempotencyKey?
   return res.json() as Promise<T>;
 }
 
+/** GET that also returns one response header (search reports the state of the live timetable in X-Live-Data). */
+export async function getWithHeader<T>(path: string, header: string): Promise<{ body: T; header: string | null }> {
+  const res = await fetch(path, { headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {} });
+  if (!res.ok) {
+    let b: Partial<ApiErrorBody> = {};
+    try { b = await res.json(); } catch { /* non-JSON */ }
+    throw new ApiError(res.status, b.code ?? String(res.status), b.message ?? res.statusText);
+  }
+  return { body: (await res.json()) as T, header: res.headers.get(header) };
+}
+
+/** "as of 10:42" / "3 min ago" for live data. */
+export const ago = (iso: string) => {
+  const min = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+  return min < 1 ? "just now" : min < 60 ? `${min} min ago` : `at ${istTime(iso)} IST`;
+};
+
 export const post = <T>(path: string, body?: unknown, extra: { idempotencyKey?: string } = {}) =>
   api<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body), ...extra });
 
 export const inr = (n: number | undefined) =>
   n === undefined || n === null ? "—" : `₹${Number(n).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 export const time = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false });
+/** Wall-clock time in India for timestamps that carry an offset (live data): railway times are always IST. */
+export const istTime = (iso: string) =>
+  new Date(iso).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" });
 export const date = (iso: string) => new Date(iso).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
 export const duration = (min: number) => `${Math.floor(min / 60)}h ${String(min % 60).padStart(2, "0")}m`;
 export const CLASS_NAMES: Record<string, string> = {

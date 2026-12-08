@@ -37,6 +37,10 @@ spec:
           env:
             - name: DB_URL
               value: jdbc:postgresql://$(DB_HOST):5432/railflow_train
+            # Live Indian Railways data. A secret of its own, mounted by this service only; optional, so the
+            # service starts (on RailFlow data alone) where no key is configured.
+            - name: RAILRADAR_API_KEY
+              valueFrom: { secretKeyRef: { name: railflow-railradar, key: RAILRADAR_API_KEY, optional: true } }
 
           resources:
             requests: { cpu: 250m, memory: 512Mi }

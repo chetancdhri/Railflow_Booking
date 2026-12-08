@@ -94,6 +94,9 @@ services:
     environment:
       <<: *env
       DB_URL: jdbc:postgresql://postgres:5432/railflow_train
+      # Live Indian Railways data. Put RAILRADAR_API_KEY in .env (never commit it); empty = RailFlow data only.
+      RAILRADAR_API_KEY: ${RAILRADAR_API_KEY:-}
+      RAILRADAR_MONTHLY_BUDGET: ${RAILRADAR_MONTHLY_BUDGET:-450}
 
   booking-service:
     <<: *service

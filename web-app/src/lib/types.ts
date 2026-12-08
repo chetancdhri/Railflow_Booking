@@ -2,7 +2,8 @@ export interface Station { id: number; code: string; name: string; city: string 
 
 export interface SearchClass { coachType: string; label: string; fare: number; totalSeats: number }
 export interface TrainResult {
-  runId: number; trainNumber: string; trainName: string; trainType: string; runDate: string;
+  /** null for a real train whose run has not been opened for booking yet */
+  runId: number | null; source?: "RAILFLOW" | "RAILRADAR"; trainNumber: string; trainName: string; trainType: string; runDate: string;
   status: string; delayMinutes: number; from: Station; to: Station;
   departureTime: string; arrivalTime: string; durationMinutes: number; distanceKm: number;
   classes: SearchClass[];
@@ -46,3 +47,40 @@ export interface Notification {
   id: string; type: string; subject: string; body: string; bookingId?: string; readAt?: string; createdAt: string;
 }
 export interface ApiErrorBody { status: number; code: string; message: string; fieldErrors?: Record<string, string> }
+
+/** Live data from RailRadar with its age. */
+export interface LiveData<T> { data: T; asOf: string; stale: boolean; provider: string; notice?: string | null }
+export type LiveDataState = "FRESH" | "STALE" | "UNAVAILABLE" | "DISABLED";
+
+export interface LiveStop {
+  sequence: number; stationCode: string; stationName: string; halt: boolean; status: string; platform?: string;
+  scheduledArrival?: string; scheduledDeparture?: string; actualArrival?: string; actualDeparture?: string;
+  delayArrival?: number; delayDeparture?: number; provenance?: string;
+}
+export interface LiveStatus {
+  trainNumber: string; trainName: string; startDate: string; lastUpdatedAt?: string; status: string; live: boolean;
+  trackingMode?: string; delayMinutes?: number;
+  currentLocation?: { stationCode: string; stationName: string; status: string; distanceFromOriginKm?: number; speedKmh?: number };
+  nextHalt?: { stationCode: string; stationName: string };
+  route: LiveStop[]; exceptions: unknown[];
+}
+export interface BoardTrain {
+  train: { number: string; name: string; type: string; source: string; destination: string };
+  stop: { arrival: string | null; departure: string | null; day: number; platform?: string; isHalt: boolean };
+  live: { type: string; startDate: string; expectedArrivalTime?: string; expectedDepartureTime?: string; delayMinutes?: number; departedAt?: string };
+}
+export interface StationBoard {
+  station: { code: string; name: string; city?: string }; window: { from: string; to: string }; count: number;
+  trains: BoardTrain[];
+}
+export interface IrctcPassenger {
+  passengerNumber: number; bookingStatus: string; currentStatus: string; coach?: string; berthNumber?: number;
+  berthCode?: string; isConfirmed: boolean; isRAC: boolean; isWaitlisted: boolean; isCancelled: boolean;
+}
+export interface IrctcPnr {
+  pnrNumber: string;
+  train: { number: string; name: string; boardingPoint?: { code: string; name: string }; reservationUpto?: { code: string; name: string } };
+  journey: { date: string; class: string; quota: string; bookingFare?: string };
+  charting: { isPrepared: boolean; status: string };
+  passengers: IrctcPassenger[];
+}

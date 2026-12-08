@@ -6,6 +6,8 @@ import { AuthPage } from "./pages/AuthPage";
 import { BookPage } from "./pages/BookPage";
 import { CheckoutPage } from "./pages/CheckoutPage";
 import { InboxPage } from "./pages/InboxPage";
+import { LiveStatusPage } from "./pages/LiveStatusPage";
+import { StationBoardPage } from "./pages/StationBoardPage";
 import { PnrPage } from "./pages/PnrPage";
 import { SearchPage } from "./pages/SearchPage";
 import { TicketPage } from "./pages/TicketPage";
@@ -40,6 +42,8 @@ export function App() {
         </Link>
         <nav>
           <NavLink to="/" end>Book</NavLink>
+          <NavLink to="/live">Live status</NavLink>
+          <NavLink to="/board">Stations</NavLink>
           <NavLink to="/pnr">PNR status</NavLink>
           {user && <NavLink to="/bookings">My trips</NavLink>}
           {user && <NavLink to="/inbox">Inbox{unread > 0 && <span className="count" aria-label={`${unread} unread`}>{unread}</span>}</NavLink>}
@@ -65,6 +69,10 @@ export function App() {
           <Route path="/login" element={<AuthPage mode="login" />} />
           <Route path="/register" element={<AuthPage mode="register" />} />
           <Route path="/pnr" element={<PnrPage />} />
+          <Route path="/live" element={<RequireAuth><LiveStatusPage /></RequireAuth>} />
+          <Route path="/live/:number" element={<RequireAuth><LiveStatusPage /></RequireAuth>} />
+          <Route path="/board" element={<RequireAuth><StationBoardPage /></RequireAuth>} />
+          <Route path="/board/:code" element={<RequireAuth><StationBoardPage /></RequireAuth>} />
           <Route path="/pnr/:pnr" element={<RequireAuth><TicketPage byPnr /></RequireAuth>} />
           <Route path="/bookings" element={<RequireAuth><TripsPage /></RequireAuth>} />
           <Route path="/bookings/:id" element={<RequireAuth><TicketPage /></RequireAuth>} />
@@ -73,7 +81,7 @@ export function App() {
           <Route path="*" element={<p className="narrow">Page not found. <Link to="/">Go home</Link></p>} />
         </Routes>
       </main>
-      <footer className="foot muted small">RailFlow · distributed railway reservations · demo environment</footer>
+      <footer className="foot muted small">RailFlow · distributed railway reservations · real timetables & live running status by RailRadar · demo payments</footer>
     </>
   );
 }

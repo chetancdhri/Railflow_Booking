@@ -34,6 +34,26 @@ public class Train {
     @Column(nullable = false)
     private boolean active = true;
 
+    /** RAILFLOW (created by an admin) or RAILRADAR (imported from the live timetable). */
+    @Column(nullable = false, length = 20)
+    private String source = "RAILFLOW";
+
+    /** Comma-separated weekdays the train leaves its origin ("mon,wed"); null means daily. */
+    @Column(name = "run_days", length = 40)
+    private String runDays;
+
+    @Column(name = "imported_at")
+    private java.time.Instant importedAt;
+
+    public boolean runsOn(java.time.LocalDate originDate) {
+        if (runDays == null || runDays.isBlank()) {
+            return true;
+        }
+        String day = originDate.getDayOfWeek().getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH)
+                .toLowerCase(java.util.Locale.ROOT);
+        return java.util.Arrays.asList(runDays.split(",")).contains(day);
+    }
+
     @OneToMany(mappedBy = "train", cascade = CascadeType.ALL, orphanRemoval = true)
     @OrderBy("coachCode ASC")
     private List<TrainCoach> coaches = new ArrayList<>();

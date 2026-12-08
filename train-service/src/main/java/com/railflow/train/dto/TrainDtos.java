@@ -29,7 +29,17 @@ public final class TrainDtos {
                                     LocalDate runDate, RunStatus status, int delayMinutes,
                                     StationDto from, StationDto to,
                                     LocalDateTime departureTime, LocalDateTime arrivalTime,
-                                    long durationMinutes, int distanceKm, List<ClassAvailability> classes) {
+                                    long durationMinutes, int distanceKm, List<ClassAvailability> classes,
+                                    /* RAILFLOW, or RAILRADAR for a real train; runId is null until it is opened */
+                                    String source) {
+    }
+
+    /** Opens a real (RailRadar) train run for booking. runDate is the day the train leaves its origin. */
+    public record OpenRunRequest(@NotBlank @Size(max = 10) String trainNumber, @NotNull LocalDate runDate) {
+    }
+
+    /** Live data with its age, so clients can say "as of 10:42" and flag cached copies. */
+    public record LiveData<T>(T data, java.time.Instant asOf, boolean stale, String provider, String notice) {
     }
 
     public record CoachInfo(String coachCode, CoachType coachType, int seatCount) {

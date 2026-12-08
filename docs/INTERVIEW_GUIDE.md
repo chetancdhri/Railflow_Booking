@@ -10,6 +10,7 @@
 - Delivered **real-time seat maps over SSE**, fanned out across replicas via Redis Pub/Sub, a React + TypeScript passenger app, and an admin analytics dashboard backed by a CQRS read model.
 - Built **RAC and waitlist with automatic promotion**: a FIFO queue per run and class, promotions serialised per queue with PostgreSQL advisory locks, RAC modelled as half-berths on the existing lock and constraint layers, and partial refunds when waitlisted passengers are dropped at charting.
 - Hardened auth with **RS256 + JWKS** (only auth-service can mint tokens; rotation by `kid`, rate-limited refetch, algorithm pinning), **race-free brute-force lockout** and an **append-only audit log**.
+- Integrated **live Indian Railways data** (RailRadar API: 13k stations, real timetables and rakes, live running status) through an anti-corruption layer with a two-age stale-if-error Redis cache, single-flight, an atomic cluster-wide request budget and a circuit breaker. This made a 500-requests/month quota serve the whole product; real delays flow into the booking saga as passenger notifications.
 - Added **end-to-end distributed tracing across Kafka** by persisting the W3C trace context in the outbox, so one booking click shows as a single trace across 5 services in Jaeger. Shipped a Grafana dashboard and 13 Prometheus alerts (outbox lag, refresh-token reuse, brute force, SLO breaches).
 
 ## 2-minute walkthrough
@@ -73,6 +74,15 @@ The trace context would be lost at the outbox. I store the `traceparent` in the 
 
 **Which alert would you page on first?**
 Outbox lag. If the oldest unrelayed event is older than a minute, payments are succeeding but bookings aren't confirming, long before users complain. The second is refresh-token reuse, which means a token was stolen.
+
+**You depend on a third-party API with 500 requests a month. How does that not take the product down?**
+- **Spend almost nothing.** The timetable query is date-independent, so one request per station pair is cached for a week and serves every date. Stations are synced once. A train's timetable is imported once and then served locally.
+- **Never surprise the quota.** A Lua script reserves from a monthly and a per-minute counter atomically in Redis before any request, so replicas can't race past it. Single-flight collapses concurrent misses.
+- **Degrade, don't fail.** Expired entries are kept and served with their age when the upstream errors. The breaker ignores 4xx and budget refusals. Search falls back to RailFlow trains and says so in a header.
+- **Learn from "no".** A *plan upgrade required* answer is remembered, so we don't pay to hear it again.
+
+**How does a real delay reach a passenger?**
+Reading live status compares the real delay with the stored run. A change of 5 minutes or more goes through the existing admin status path, which writes `RUN_DELAYED` to the outbox; notification-service emails everyone booked. It piggybacks on reads, so it costs no extra requests.
 
 ## Demo script (5 minutes)
 

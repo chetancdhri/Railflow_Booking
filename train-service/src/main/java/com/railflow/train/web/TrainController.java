@@ -1,6 +1,9 @@
 package com.railflow.train.web;
 
+import com.railflow.common.web.ApiException;
 import com.railflow.train.dto.TrainDtos.*;
+import com.railflow.train.railradar.JourneySearchService;
+import com.railflow.train.railradar.TrainImportService;
 import com.railflow.train.service.TrainAdminService;
 import com.railflow.train.service.TrainSearchService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -12,6 +15,7 @@ import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
@@ -25,12 +29,28 @@ public class TrainController {
 
     private final TrainSearchService search;
     private final TrainAdminService admin;
+    private final JourneySearchService journeySearch;
+    private final TrainImportService importer;
 
-    @Operation(summary = "Search trains between two stations on a date")
+    @Operation(summary = "Search trains between two stations on a date",
+            description = "RailFlow runs plus real direct trains from the RailRadar timetable. Header X-Live-Data "
+                    + "says whether the real timetable was FRESH, STALE (cached copy), UNAVAILABLE or DISABLED.")
     @GetMapping("/search")
-    public List<TrainSearchResult> search(@RequestParam @NotBlank String from, @RequestParam @NotBlank String to,
-                                          @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
-        return search.search(from, to, date);
+    public ResponseEntity<List<TrainSearchResult>> search(@RequestParam @NotBlank String from,
+                                                          @RequestParam @NotBlank String to,
+                                                          @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
+                                                          LocalDate date) {
+        if (from.equalsIgnoreCase(to)) {
+            throw ApiException.badRequest("SAME_STATION", "Source and destination must differ");
+        }
+        JourneySearchService.Outcome outcome = journeySearch.search(from, to, date);
+        return ResponseEntity.ok().header("X-Live-Data", outcome.liveData().name()).body(outcome.trains());
+    }
+
+    @Operation(summary = "Open a real train's run for booking (imports its timetable on first use)")
+    @PostMapping("/open-run")
+    public RunDto openRun(@Valid @RequestBody OpenRunRequest request) {
+        return importer.ensureRun(request.trainNumber(), request.runDate());
     }
 
     @Operation(summary = "Journey details for a run segment (used by booking-service)")

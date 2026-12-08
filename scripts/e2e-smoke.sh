@@ -22,7 +22,8 @@ TOKEN=$(curl -sf -X POST "$GW/api/auth/login" -H 'Content-Type: application/json
 echo "token: ${TOKEN:0:24}..."
 
 step "Search NDLS -> BCT on $DATE"
-RUN=$(curl -sf "$GW/api/trains/search?from=NDLS&to=BCT&date=$DATE" | tee /dev/stderr | j '.[0].runId')
+# Results may include real trains from the RailRadar timetable (runId null until opened): take a RailFlow run.
+RUN=$(curl -sf "$GW/api/trains/search?from=NDLS&to=BCT&date=$DATE" | tee /dev/stderr | j '[.[] | select(.runId != null)][0].runId')
 
 step "Availability (KOTA -> BRC segment, AC3)"
 curl -sf "$GW/api/availability/runs/$RUN?from=KOTA&to=BRC" | j '.classes'

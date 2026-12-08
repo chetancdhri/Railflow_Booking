@@ -156,3 +156,24 @@ input:focus, select:focus { border-color: var(--navy); outline: none; box-shadow
   .tips { grid-template-columns: 1fr; } .trip { grid-template-columns: 1fr; } .topbar { flex-wrap: wrap; padding: 10px 14px; }
 }
 @media print { .topbar, .foot, .row { display: none; } .ticket { box-shadow: none; } }
+
+/* ---- live Indian Railways data (RailRadar) ---- */
+.chip.real { background: #e7f0ff; color: var(--navy); text-decoration: none; }
+.chip.real::before { content: "● "; color: var(--ok); }
+.alert.warn { background: var(--rac-bg); color: var(--rac); }
+.real-open { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; flex-wrap: wrap; }
+.asof { font-size: .8rem; color: var(--muted); }
+.asof.stale { color: var(--rac); }
+.live-head { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin: 12px 0; }
+.live-head > div { background: #f7f9fd; border-radius: 10px; padding: 10px 12px; }
+.live-head strong { display: block; font-size: 1.15rem; }
+.live-head span { font-size: .75rem; text-transform: uppercase; color: var(--muted); letter-spacing: .04em; }
+.table tr.passed td { color: var(--muted); }
+.table tr.here td { background: #eaf1ff; font-weight: 600; }
+.late { color: var(--bad); font-weight: 600; } .ontime { color: var(--ok); }
+.tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+.tabs button { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 6px 14px; cursor: pointer; font: inherit; }
+.tabs button.active { background: var(--navy); border-color: var(--navy); color: #fff; }
+.provider { font-size: .75rem; color: var(--muted); margin-top: 10px; }
+.narrow.wide { max-width: 980px; }
+.row select { width: auto; } .row > .field { flex: 1; min-width: 220px; }

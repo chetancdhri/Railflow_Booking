@@ -23,4 +23,7 @@ public class Station {
 
     @Column(nullable = false, length = 60)
     private String city;
+
+    @Column(nullable = false, length = 20)
+    private String source = "RAILFLOW";
 }

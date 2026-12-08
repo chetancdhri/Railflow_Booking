@@ -60,6 +60,21 @@ spring:
                 redis-rate-limiter.replenishRate: 50
                 redis-rate-limiter.burstCapacity: 100
                 redis-rate-limiter.requestedTokens: 1
+        # Live rail data spends a small shared upstream quota: tight per-user limit.
+        - id: rail
+          uri: ${TRAIN_SERVICE_URL:http://localhost:8082}
+          predicates:
+            - Path=/api/rail/**
+          filters:
+            - name: CircuitBreaker
+              args:
+                name: train-service
+                fallbackUri: forward:/fallback/train-service
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 1
+                redis-rate-limiter.burstCapacity: 10
+                redis-rate-limiter.requestedTokens: 1
         - id: booking
           uri: ${BOOKING_SERVICE_URL:http://localhost:8083}
           predicates:

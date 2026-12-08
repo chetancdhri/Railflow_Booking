@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { StationInput } from "../components/StationInput";
 import { StatusBadge } from "../components/StatusBadge";
-import { api, CLASS_NAMES, date, duration, inr, time } from "../lib/api";
-import type { Availability, Station, TrainResult } from "../lib/types";
+import { useAuth } from "../components/useAuth";
+import { api, ApiError, CLASS_NAMES, date, duration, getWithHeader, inr, post, time } from "../lib/api";
+import type { Availability, LiveDataState, Station, TrainResult } from "../lib/types";
 
 const today = () => new Date(Date.now() + 86400000).toISOString().slice(0, 10);
 
@@ -16,6 +17,7 @@ export function SearchPage() {
   const [results, setResults] = useState<TrainResult[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [liveState, setLiveState] = useState<LiveDataState | null>(null);
 
   // Restore a search from the URL (shareable / back-button friendly).
   useEffect(() => {
@@ -25,8 +27,8 @@ export function SearchPage() {
     api<Station[]>(`/api/stations?q=${t}`).then((s) => setTo(s.find((x) => x.code === t) ?? null));
     setLoading(true);
     setError(null);
-    api<TrainResult[]>(`/api/trains/search?from=${f}&to=${t}&date=${d}`)
-      .then(setResults)
+    getWithHeader<TrainResult[]>(`/api/trains/search?from=${f}&to=${t}&date=${d}`, "X-Live-Data")
+      .then((r) => { setResults(r.body); setLiveState(r.header as LiveDataState | null); })
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
   }, [params]);
@@ -60,9 +62,13 @@ export function SearchPage() {
       {results && !loading && (
         <section className="results">
           <h2>{results.length} train{results.length === 1 ? "" : "s"} · {params.get("from")} → {params.get("to")} · {date(params.get("date")!)}</h2>
+          <LiveDataNote state={liveState} />
           {results.length === 0 && <p className="muted">No direct trains on this date. Try another day.</p>}
-          {results.map((r) => <TrainCard key={r.runId} r={r} onPick={(cls) =>
-            navigate(`/book/${r.runId}?from=${r.from.code}&to=${r.to.code}&cls=${cls}`)} />)}
+          {results.map((r) => r.runId == null
+            ? <RealTrainCard key={`rr-${r.trainNumber}`} r={r} onOpened={(runId) =>
+                navigate(`/book/${runId}?from=${r.from.code}&to=${r.to.code}`)} />
+            : <TrainCard key={r.runId} r={r} onPick={(cls) =>
+                navigate(`/book/${r.runId}?from=${r.from.code}&to=${r.to.code}&cls=${cls}`)} />)}
         </section>
       )}
       {!results && !loading && (
@@ -88,6 +94,7 @@ function TrainCard({ r, onPick }: { r: TrainResult; onPick: (cls: string) => voi
         <div>
           <h3>{r.trainName} <span className="muted">#{r.trainNumber}</span></h3>
           <span className="chip">{r.trainType}</span>
+          {r.source === "RAILRADAR" && <Link className="chip real" to={`/live/${r.trainNumber}?date=${r.runDate}`} title="Real Indian Railways train · live running status">Real train · live status</Link>}
           {r.delayMinutes > 0 && <span className="chip warn">Delayed {r.delayMinutes} min</span>}
           {cancelled && <span className="chip bad">Cancelled</span>}
         </div>
@@ -110,6 +117,54 @@ function TrainCard({ r, onPick }: { r: TrainResult; onPick: (cls: string) => voi
           );
         })}
       </div>
+    </article>
+  );
+}
+
+function LiveDataNote({ state }: { state: LiveDataState | null }) {
+  if (state === "STALE") return <p className="muted small">Real timetable shown from cache: the live source is not answering right now.</p>;
+  if (state === "UNAVAILABLE") return <div className="alert warn">The live Indian Railways timetable is unavailable right now; showing RailFlow trains only.</div>;
+  return null;
+}
+
+/** A real train from the RailRadar timetable that has no RailFlow run yet: opening it imports the timetable once. */
+function RealTrainCard({ r, onOpened }: { r: TrainResult; onOpened: (runId: number) => void }) {
+  const user = useAuth();
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const open = async () => {
+    if (!user) return navigate(`/login?next=${encodeURIComponent(location.pathname + location.search)}`);
+    setBusy(true);
+    setError(null);
+    try {
+      const run = await post<{ runId: number }>("/api/trains/open-run", { trainNumber: r.trainNumber, runDate: r.runDate });
+      onOpened(run.runId);
+    } catch (e) {
+      setError((e as ApiError).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <article className="train-card">
+      <header>
+        <div>
+          <h3>{r.trainName} <span className="muted">#{r.trainNumber}</span></h3>
+          <span className="chip">{r.trainType}</span>
+          <Link className="chip real" to={`/live/${r.trainNumber}?date=${r.runDate}`} title="Real Indian Railways train · live running status">Real train · live status</Link>
+        </div>
+      </header>
+      <div className="timeline">
+        <div><strong>{time(r.departureTime)}</strong><span>{r.from.code} · {date(r.departureTime)}</span></div>
+        <div className="line"><span>{duration(r.durationMinutes)} · {r.distanceKm} km</span></div>
+        <div className="right"><strong>{time(r.arrivalTime)}</strong><span>{r.to.code} · {date(r.arrivalTime)}</span></div>
+      </div>
+      <div className="real-open">
+        <span className="muted small">Real timetable from Indian Railways data. Seats are sold by RailFlow (demo payments).</span>
+        <button className="btn primary" onClick={open} disabled={busy}>{busy ? "Opening…" : user ? "See classes & seats" : "Log in to book"}</button>
+      </div>
+      {error && <div className="alert error" role="alert">{error}</div>}
     </article>
   );
 }
