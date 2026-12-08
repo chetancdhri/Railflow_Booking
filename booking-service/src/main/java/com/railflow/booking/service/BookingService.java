@@ -30,6 +30,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -41,7 +42,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  *  1. idempotency check (user, Idempotency-Key)
  *  2. journey + fare from train-service (circuit breaker)
  *  3. pick seats  ->  Redis all-or-nothing hold with TTL  (retry with conflicting seats excluded)
- *  4. ONE local transaction: booking row (PENDING_PAYMENT) + outbox BOOKING_CREATED
+ *  4. ONE local transaction: per-user advisory lock + active-hold cap re-check
+ *     + booking row (PENDING_PAYMENT) + outbox BOOKING_CREATED
  *  5. broadcast availability change
  * </pre>
  * No DB row locks are held while talking to Redis or train-service, so the hot path stays short under contention.
@@ -65,6 +67,7 @@ public class BookingService {
     private final MeterRegistry metrics;
     private final WaitlistService waitlist;
     private final com.railflow.booking.repository.WaitlistRepository waitlistEntries;
+    private final JdbcTemplate jdbc;
 
     public BookingResponse create(AuthUser user, CreateBookingRequest req, String idempotencyKey) {
         if (idempotencyKey == null || idempotencyKey.length() < 8 || idempotencyKey.length() > 64) {
@@ -78,10 +81,8 @@ public class BookingService {
         if (count > props.maxPassengers()) {
             throw ApiException.badRequest("TOO_MANY_PASSENGERS", "At most " + props.maxPassengers() + " passengers");
         }
-        if (bookings.countByUserIdAndStatus(user.userId(), BookingStatus.PENDING_PAYMENT) >= props.maxActiveHoldsPerUser()) {
-            throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "TOO_MANY_HOLDS",
-                    "Complete or cancel your pending bookings before holding more seats");
-        }
+        // Cheap early rejection only: not authoritative under concurrency. The cap is enforced atomically below.
+        checkActiveHolds(user.userId());
 
         JourneyInfo journey = trainClient.journey(req.trainRunId(), req.fromStation(), req.toStation());
         String coachType = req.coachType().toUpperCase();
@@ -121,13 +122,27 @@ public class BookingService {
         final List<String> heldSeats = plan.heldSeats();
         Booking booking;
         try {
-            booking = tx.execute(status -> {
+            Persisted persisted = tx.execute(status -> {
+                // Serialise all hold-creating transactions of this user (released at commit/rollback), so the
+                // count below and the insert are atomic with respect to the user's other concurrent requests.
+                jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtext(?))", Object.class,
+                        "holds:" + user.userId());
+                Optional<Booking> raced = bookings.findByUserIdAndIdempotencyKey(user.userId(), idempotencyKey);
+                if (raced.isPresent()) {
+                    return new Persisted(raced.get(), false);   // same Idempotency-Key won while we waited
+                }
+                checkActiveHolds(user.userId());
                 Booking b = newBooking(user, idempotencyKey, journey, coachType, fare, token, req.passengers(), heldPlan);
                 bookings.saveAndFlush(b);
                 outbox.enqueue(Topics.BOOKING_EVENTS, b.getId().toString(), BookingEventType.BOOKING_CREATED.name(),
                         event(b, BookingEventType.BOOKING_CREATED, BigDecimal.ZERO, null));
-                return b;
+                return new Persisted(b, true);
             });
+            if (!persisted.created()) {
+                locks.release(runId, token, heldSeats, journey.fromIdx(), journey.toIdx());
+                return toResponse(persisted.booking(), waitlist.currentStatuses(persisted.booking()));
+            }
+            booking = persisted.booking();
         } catch (DataIntegrityViolationException e) {
             // Same Idempotency-Key raced in a parallel request: return the winner's booking.
             locks.release(runId, token, heldSeats, journey.fromIdx(), journey.toIdx());
@@ -142,6 +157,16 @@ public class BookingService {
                 plan.cnf(), plan.rac(), plan.waitlisted(), runId, booking.getHoldExpiresAt());
         broadcaster.publish(runId);
         return toResponse(booking);
+    }
+
+    private record Persisted(Booking booking, boolean created) {
+    }
+
+    private void checkActiveHolds(UUID userId) {
+        if (bookings.countByUserIdAndStatus(userId, BookingStatus.PENDING_PAYMENT) >= props.maxActiveHoldsPerUser()) {
+            throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "TOO_MANY_HOLDS",
+                    "Complete or cancel your pending bookings before holding more seats");
+        }
     }
 
     /** cnf: confirmed berths, rac: RAC half-berths, waitlisted: passengers that get a WL number on payment. */
