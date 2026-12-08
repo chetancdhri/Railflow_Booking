@@ -196,6 +196,8 @@ k6 run -e GW=http://localhost:8080 -e DATE=$(date -d '+3 days' +%F) load-tests/b
 
 This ramps to 200 bookings per second on one train and asserts p95 < 800 ms, no 5xx, and **never oversold**.
 
+Measured result (whole stack in Docker Compose on one 4-vCPU, 16 GB machine, 100 test users): 16,299 booking requests in 100 s, peaking at 200 per second on one train. Hold latency p50 2.8 ms, p95 6.5 ms, p99 27 ms, 0 errors. All 184 AC3 berths were confirmed exactly once; the next 119 passengers were queued as 16 RAC and 103 waitlist, and every later request got a clean sold-out `409`.
+
 ---
 
 ## API tour

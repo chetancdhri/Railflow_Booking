@@ -4,7 +4,6 @@
 import http from 'k6/http';
 import { check, sleep } from 'k6';
 import { Counter } from 'k6/metrics';
-import { uuidv4 } from 'https://jslib.k6.io/k6-utils/1.4.0/index.js';
 
 const GW = __ENV.GW || 'http://localhost:8080';
 const DATE = __ENV.DATE;
@@ -18,17 +17,28 @@ export const options = {
   },
   thresholds: {
     'http_req_duration{name:hold}': ['p(95)<800'],
-    'http_req_failed{name:hold}': ['rate<0.5'],     // 409s for sold-out are expected; 5xx are not
+    'http_req_failed{name:hold}': ['rate<0.01'],    // 409 sold out and 429 limits are expected answers, see below
     checks: ['rate>0.99'],
   },
 };
+
+// Local v4 UUID so the test runs offline (no remote module import).
+const uuidv4 = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+  const r = (Math.random() * 16) | 0;
+  return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+});
+
+// Sold out (409) and per-user limits (429) are correct answers in a rush, not failures.
+http.setResponseCallback(http.expectedStatuses({ min: 200, max: 299 }, 409, 429));
 
 const json = { headers: { 'Content-Type': 'application/json' } };
 
 export function setup() {
   const run = http.get(`${GW}/api/trains/search?from=NDLS&to=BCT&date=${DATE}`).json()[0].runId;
   const tokens = [];
-  for (let i = 0; i < 50; i++) {      // pool of users (the gateway rate-limits per user)
+  // Pool of users: the gateway rate-limits per user and each user may hold at most 3 unpaid bookings,
+  // so 100 users (300 holds) are enough to sell out the coach class and exercise the sold-out path.
+  for (let i = 0; i < 100; i++) {
     const email = `load-${uuidv4()}@example.com`;
     const r = http.post(`${GW}/api/auth/register`, JSON.stringify({ email, password: 'Passw0rd1', fullName: 'Load' }), json);
     tokens.push(r.json('accessToken'));
